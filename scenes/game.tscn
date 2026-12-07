@@ -1,0 +1,49 @@
+[gd_scene load_steps=7 format=3]
+
+[ext_resource type="Script" path="res://scripts/game/game_manager.gd" id="1_game"]
+[ext_resource type="Environment" path="res://assets/env/environment.tres" id="2_env"]
+[ext_resource type="PlaneMesh" path="res://assets/env/sea_mesh.tres" id="3_seamesh"]
+[ext_resource type="StandardMaterial3D" path="res://assets/env/sea_material.tres" id="4_seamat"]
+[ext_resource type="CylinderMesh" path="res://assets/env/deco_island_mesh.tres" id="5_isle"]
+[ext_resource type="StandardMaterial3D" path="res://assets/env/deco_island_material.tres" id="6_islemat"]
+
+[node name="Game" type="Node3D"]
+script = ExtResource("1_game")
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = ExtResource("2_env")
+
+[node name="Sun" type="DirectionalLight3D" parent="."]
+rotation_degrees = Vector3(-50, -35, 0)
+light_energy = 1.2
+shadow_enabled = true
+
+[node name="Sea" type="MeshInstance3D" parent="."]
+position = Vector3(0, -1.15, 0)
+mesh = ExtResource("3_seamesh")
+material_override = ExtResource("4_seamat")
+
+[node name="DecoIslandA" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.2, -260)
+scale = Vector3(2.4, 1.4, 2.4)
+mesh = ExtResource("5_isle")
+material_override = ExtResource("6_islemat")
+
+[node name="DecoIslandB" type="MeshInstance3D" parent="."]
+position = Vector3(-230, 0.2, -150)
+scale = Vector3(1.4, 1, 1.4)
+mesh = ExtResource("5_isle")
+material_override = ExtResource("6_islemat")
+
+[node name="IslandRoot" type="Node3D" parent="."]
+
+[node name="SplitScreen" type="Control" parent="."]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+
+[node name="VictoryLayer" type="CanvasLayer" parent="."]
+layer = 5

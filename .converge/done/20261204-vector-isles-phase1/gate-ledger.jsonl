@@ -1,0 +1,2 @@
+{"event": "reserved", "reservation_id": "3007ba580fc9", "ts": "2026-12-03T16:32:09.547616+00:00", "target_round": 1, "target_role": "outer-reviewer", "consumes": "outer", "counts_before": {"outer": 0, "blind": 0, "ultraverge": 0, "total": 0}, "ceilings": {"outer": 8, "blind": 3, "ultraverge": 3, "total": 63}, "extension_id": null, "tier": "auditable-only"}
+{"event": "spawn_succeeded", "reservation_id": "3007ba580fc9", "ts": "2026-12-03T16:38:46.700838+00:00", "instance_id": "r1-reviewer"}

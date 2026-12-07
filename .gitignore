@@ -1,0 +1,22 @@
+# Godot 4 编辑器缓存与导入产物
+.godot/
+
+# 导出构建（不入库；可用 `godot --export-release` 重新生成）
+exe/
+xe/
+*.exe
+*.pck
+*.zip
+
+# 本地工具 / Agent 会话（非项目内容）
+.dsh/
+.vscode/
+.idea/
+
+# 系统与编辑器临时文件
+Thumbs.db
+.DS_Store
+desktop.ini
+*.log
+*.tmp
+*.bak

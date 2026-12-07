@@ -1,0 +1,891 @@
+class_name PlayerHUD
+extends Control
+## 每位玩家分屏内的 HUD：资源/研究/作战面板、低血量红色闪烁边框、受击闪屏、
+## 无人机远控 30×30 雷达屏、操作提示。
+
+var state: PlayerState = null
+var index := 0
+var game: Node = null
+
+var _title: Label = null
+var _top_panel: PanelContainer = null
+var _res: Label = null
+var _hp: ProgressBar = null
+var _info: Label = null
+var _weapon: Label = null
+var _target: Label = null
+var _flash: Label = null
+var _hint: Label = null
+
+var _panel: PanelContainer = null
+var _panel_vbox: VBoxContainer = null
+var _panel_mode := ""
+var _panel_rows: Array = []
+var _selected := 0
+var _panel_title: Label = null
+var _panel_footer: Label = null
+var _aim_preview: Control = null
+
+var _radar_panel: Control = null
+var _radar_view: RadarView = null
+var _radar_title: Label = null
+var _radar_hint: Label = null
+var _radar_drone: Drone = null
+
+var _low_hp: Control = null
+var _hit_flash: ColorRect = null
+var _defeat: Label = null
+
+var _flash_time := 0.0
+var _hit_time := 0.0
+var _low_hp_time := 0.0
+var _compact := false
+
+const PANEL_RESOURCES := "resources"
+const PANEL_RESEARCH := "research"
+const PANEL_OPS := "ops"
+const PANEL_AIM := "aim"
+
+
+class RadarView:
+	extends Control
+	var cells: Array = []
+	var grid := GameConst.RADAR_GRID
+	var time := 0.0
+
+	func set_cells(p_cells: Array) -> void:
+		cells = p_cells
+		queue_redraw()
+
+	func _draw() -> void:
+		var s: float = minf(size.x, size.y)
+		if s <= 4.0:
+			return
+		var ox: float = (size.x - s) * 0.5
+		var oy: float = (size.y - s) * 0.5
+		draw_rect(Rect2(Vector2(ox, oy), Vector2(s, s)), Color(0.07, 0.24, 0.5))
+		var cell: float = s / float(grid)
+		for y in range(grid):
+			for x in range(grid):
+				var code: int = int(cells[y * grid + x]) if cells.size() > y * grid + x else 0
+				if code == 0:
+					continue
+				var col: Color = _code_color(code)
+				draw_rect(Rect2(Vector2(ox + x * cell, oy + y * cell), Vector2(cell + 0.5, cell + 0.5)), col)
+		for i in range(grid + 1):
+			var p: float = i * cell
+			draw_line(Vector2(ox + p, oy), Vector2(ox + p, oy + s), Color(1, 1, 1, 0.06))
+			draw_line(Vector2(ox, oy + p), Vector2(ox + s, oy + p), Color(1, 1, 1, 0.06))
+		# 瞄准镜式二维中心坐标轴（十字准线 + 中心圆 + 刻度）
+		var cx: float = ox + s * 0.5
+		var cy: float = oy + s * 0.5
+		var axis_col := Color(0.55, 0.95, 1.0, 0.45)
+		draw_line(Vector2(cx, oy), Vector2(cx, oy + s), axis_col, 1.0)
+		draw_line(Vector2(ox, cy), Vector2(ox + s, cy), axis_col, 1.0)
+		draw_arc(Vector2(cx, cy), cell * 1.5, 0.0, TAU, 28, Color(0.75, 1.0, 1.0, 0.9), 1.5)
+		draw_circle(Vector2(cx, cy), maxf(1.5, cell * 0.18), Color(0.9, 1.0, 1.0, 0.95))
+		for k in range(1, 7):
+			var tick: float = cell * float(k)
+			draw_line(Vector2(cx - tick, cy), Vector2(cx - tick, cy + 4.0), axis_col, 1.0)
+			draw_line(Vector2(cx + tick, cy), Vector2(cx + tick, cy + 4.0), axis_col, 1.0)
+			draw_line(Vector2(cx, cy - tick), Vector2(cx + 4.0, cy - tick), axis_col, 1.0)
+			draw_line(Vector2(cx, cy + tick), Vector2(cx + 4.0, cy + tick), axis_col, 1.0)
+		# 旋转扫描线 + 扫描扇面
+		var ang: float = time * 1.8
+		var edge := Vector2(cx + cos(ang) * s * 0.5, cy + sin(ang) * s * 0.5)
+		draw_arc(Vector2(cx, cy), s * 0.5, ang - 0.38, ang, 18, Color(0.5, 1.0, 1.0, 0.14), 4.0)
+		draw_line(Vector2(cx, cy), edge, Color(0.6, 1.0, 1.0, 0.75), 1.5)
+		draw_rect(Rect2(Vector2(ox, oy), Vector2(s, s)), Color(0.5, 0.8, 1.0, 0.85), false, 2.0)
+
+	func _code_color(code: int) -> Color:
+		if code < 10:
+			return GameConst.player_color(code - 1)
+		if code < 200:
+			return GameConst.player_color(code - 100).lightened(0.8)
+		if code < 300:
+			return Color(0.35, 0.85, 1.0)
+		return Color(1.0, 0.8, 0.3)
+
+
+## 弩炮瞄准面板内的弹道可视化：侧视图显示发射点、抛物线、落点、目标与容差带。
+class AimPreview:
+	extends Control
+	var hud = null
+
+	func _process(_delta: float) -> void:
+		if visible:
+			queue_redraw()
+
+	func _draw() -> void:
+		var s: Vector2 = size
+		if s.x < 40.0 or s.y < 40.0:
+			return
+		draw_rect(Rect2(Vector2.ZERO, s), Color(0.02, 0.05, 0.09, 0.8))
+		var ground: float = s.y * 0.82
+		var top: float = 14.0
+		var left: float = 32.0
+		var right: float = s.x - 16.0
+		draw_line(Vector2(left, ground), Vector2(right, ground), Color(0.55, 0.72, 0.85, 0.9), 1.5)
+		for k in range(1, 5):
+			var gx: float = left + (right - left) * float(k) / 5.0
+			draw_line(Vector2(gx, ground - 3.0), Vector2(gx, ground + 3.0), Color(0.5, 0.65, 0.8, 0.5), 1.0)
+		if hud == null:
+			return
+		var plot: Dictionary = hud.aim_plot_data()
+		var font: Font = get_theme_default_font()
+		if plot.is_empty():
+			draw_string(font, Vector2(left, ground - 18.0), "no target", HORIZONTAL_ALIGNMENT_LEFT, -1.0, 13, Color(0.85, 0.6, 0.35))
+			return
+		var dist: float = float(plot["dist"])
+		var range_now: float = float(plot["range"])
+		var apex: float = maxf(float(plot["apex"]), 1.0)
+		var max_x: float = maxf(dist, range_now) * 1.15 + 12.0
+		var map_x := func(v: float) -> float:
+			return left + clampf(v / max_x, 0.0, 1.0) * (right - left)
+		# 命中容差带
+		var band_l: float = map_x.call(clampf(dist - GameConst.BALLISTA_HIT_RANGE_TOL, 0.0, max_x))
+		var band_r: float = map_x.call(clampf(dist + GameConst.BALLISTA_HIT_RANGE_TOL, 0.0, max_x))
+		draw_rect(Rect2(Vector2(band_l, top), Vector2(maxf(2.0, band_r - band_l), ground - top)), Color(0.3, 1.0, 0.5, 0.12))
+		# 目标位置竖线
+		var tx: float = map_x.call(dist)
+		draw_dashed_line(Vector2(tx, top), Vector2(tx, ground), Color(1.0, 0.62, 0.35, 0.95), 1.5, 5.0)
+		draw_circle(Vector2(tx, ground - 4.0), 4.0, Color(1.0, 0.62, 0.35))
+		# 抛物线
+		var hit: bool = bool(plot["hit"])
+		var col: Color = Color(0.35, 1.0, 0.55) if hit else Color(0.4, 0.85, 1.0)
+		var pts := PackedVector2Array()
+		for k in range(48):
+			var t: float = float(k) / 47.0
+			var x: float = t * range_now
+			var h: float = 4.0 * apex * t * (1.0 - t)
+			var py: float = ground - (h / apex) * (ground - top - 14.0)
+			pts.append(Vector2(map_x.call(x), py))
+		if pts.size() > 1:
+			draw_polyline(pts, col, 2.5, true)
+		# 发射点（弩炮）
+		draw_colored_polygon(PackedVector2Array([Vector2(left - 6.0, ground), Vector2(left + 6.0, ground), Vector2(left, ground - 14.0)]), Color(0.9, 0.75, 0.4))
+		# 落点
+		draw_circle(Vector2(map_x.call(range_now), ground), 4.5, col)
+		# 可命中标记
+		if hit:
+			var c: Vector2 = Vector2(tx, ground - 22.0)
+			draw_line(c + Vector2(-6, 0), c + Vector2(-1, 6), Color(0.4, 1, 0.5), 2.0)
+			draw_line(c + Vector2(-1, 6), c + Vector2(8, -7), Color(0.4, 1, 0.5), 2.0)
+		draw_string(font, Vector2(left, s.y - 3.0), "0", HORIZONTAL_ALIGNMENT_LEFT, -1.0, 11, Color(0.7, 0.8, 0.9, 0.8))
+		draw_string(font, Vector2(right - 44.0, s.y - 3.0), "%d m" % int(round(max_x)), HORIZONTAL_ALIGNMENT_LEFT, -1.0, 11, Color(0.7, 0.8, 0.9, 0.8))
+		draw_string(font, Vector2(tx + 4.0, top + 12.0), "T %d" % int(round(dist)), HORIZONTAL_ALIGNMENT_LEFT, -1.0, 11, Color(1.0, 0.75, 0.5))
+
+
+func setup(p_state: PlayerState, p_index: int) -> void:
+	state = p_state
+	index = p_index
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_build()
+	set_process(true)
+
+
+func _process(delta: float) -> void:
+	if state == null:
+		return
+	_apply_compact()
+	_refresh_top()
+	_flash_time = maxf(0.0, _flash_time - delta)
+	if _flash:
+		_flash.modulate.a = clampf(_flash_time, 0.0, 1.0)
+	if _hit_time > 0.0:
+		_hit_time = maxf(0.0, _hit_time - delta)
+		if _hit_flash:
+			_hit_flash.color = Color(1.0, 0.12, 0.1, _hit_time * 0.7)
+	if _panel and _panel.visible:
+		_refresh_panel()
+	if _radar_panel and _radar_panel.visible:
+		_update_radar(delta)
+	if state.is_low_hp():
+		_low_hp_time += delta
+		_low_hp.queue_redraw()
+	elif _low_hp:
+		_low_hp.queue_redraw()
+
+
+## 小视口（4 人分屏、3 人左列等）使用紧凑 HUD，减少遮挡。
+func _apply_compact() -> void:
+	var vp: Vector2 = get_viewport_rect().size
+	var compact := vp.x > 1.0 and vp.y > 1.0 and minf(vp.x, vp.y) < 560.0
+	if compact == _compact:
+		return
+	_compact = compact
+	if _hint:
+		_hint.visible = not compact
+	if _top_panel:
+		_top_panel.custom_minimum_size = Vector2(330 if compact else 392, 0)
+	if _panel:
+		var hw: float = 240.0 if compact else 290.0
+		var hh: float = 185.0 if compact else 250.0
+		_panel.offset_left = -hw
+		_panel.offset_right = hw
+		_panel.offset_top = -hh
+		_panel.offset_bottom = hh
+	if _aim_preview != null and is_instance_valid(_aim_preview):
+		_aim_preview.custom_minimum_size = Vector2(0, 118 if compact else 168)
+	if _title:
+		_title.add_theme_font_size_override("font_size", 16 if compact else 19)
+	if _res:
+		_res.add_theme_font_size_override("font_size", 16 if compact else 19)
+	if _info:
+		_info.add_theme_font_size_override("font_size", 11 if compact else 14)
+	if _weapon:
+		_weapon.add_theme_font_size_override("font_size", 11 if compact else 14)
+	if _target:
+		_target.add_theme_font_size_override("font_size", 11 if compact else 14)
+	if _flash:
+		_flash.add_theme_font_size_override("font_size", 11 if compact else 14)
+	for row in _panel_rows:
+		(row as Label).add_theme_font_size_override("font_size", 11 if compact else 15)
+	if _panel_title:
+		_panel_title.add_theme_font_size_override("font_size", 17 if compact else 22)
+	if _panel_footer:
+		_panel_footer.add_theme_font_size_override("font_size", 10 if compact else 12)
+
+
+# ---------------------------------------------------------------- 构建
+
+func _build() -> void:
+	_low_hp = LowHpBorder.new()
+	_low_hp.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_low_hp.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_low_hp)
+	(_low_hp as LowHpBorder).hud = self
+
+	_hit_flash = ColorRect.new()
+	_hit_flash.color = Color(1, 0.12, 0.1, 0.0)
+	_hit_flash.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_hit_flash.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_hit_flash)
+
+	_build_top()
+	_build_panel()
+	_build_radar()
+
+	_defeat = Label.new()
+	_defeat.text = "基地已被摧毁"
+	_defeat.add_theme_font_size_override("font_size", 44)
+	_defeat.add_theme_color_override("font_color", Color(1.0, 0.36, 0.32))
+	_defeat.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_defeat.anchor_left = 0.5
+	_defeat.anchor_top = 0.5
+	_defeat.anchor_right = 0.5
+	_defeat.anchor_bottom = 0.5
+	_defeat.offset_left = -320.0
+	_defeat.offset_top = -40.0
+	_defeat.offset_right = 320.0
+	_defeat.offset_bottom = 60.0
+	_defeat.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_defeat.grow_vertical = Control.GROW_DIRECTION_BOTH
+	_defeat.visible = false
+	add_child(_defeat)
+
+
+func _build_top() -> void:
+	var top := PanelContainer.new()
+	top.add_theme_stylebox_override("panel", _panel_style(Color(0.04, 0.07, 0.11, 0.8)))
+	top.position = Vector2(12, 12)
+	top.custom_minimum_size = Vector2(392, 0)
+	top.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(top)
+	_top_panel = top
+	var margin := MarginContainer.new()
+	margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	margin.add_theme_constant_override("margin_left", 12)
+	margin.add_theme_constant_override("margin_right", 12)
+	margin.add_theme_constant_override("margin_top", 8)
+	margin.add_theme_constant_override("margin_bottom", 8)
+	top.add_child(margin)
+	var vb := VBoxContainer.new()
+	vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vb.add_theme_constant_override("separation", 3)
+	margin.add_child(vb)
+
+	_title = Label.new()
+	_title.add_theme_font_size_override("font_size", 19)
+	vb.add_child(_title)
+	_res = Label.new()
+	_res.add_theme_font_size_override("font_size", 19)
+	vb.add_child(_res)
+	_hp = ProgressBar.new()
+	_hp.max_value = float(GameConst.BASE_HP)
+	_hp.show_percentage = false
+	_hp.custom_minimum_size = Vector2(0, 12)
+	vb.add_child(_hp)
+	_info = Label.new()
+	_info.add_theme_font_size_override("font_size", 14)
+	vb.add_child(_info)
+	_weapon = Label.new()
+	_weapon.add_theme_font_size_override("font_size", 14)
+	vb.add_child(_weapon)
+	_target = Label.new()
+	_target.add_theme_font_size_override("font_size", 14)
+	vb.add_child(_target)
+	_flash = Label.new()
+	_flash.add_theme_font_size_override("font_size", 14)
+	_flash.add_theme_color_override("font_color", Color(1.0, 0.88, 0.55))
+	vb.add_child(_flash)
+	_hint = Label.new()
+	_hint.add_theme_font_size_override("font_size", 11)
+	_hint.add_theme_color_override("font_color", Color(0.72, 0.78, 0.85))
+	_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_hint.text = _hint_text()
+	vb.add_child(_hint)
+
+
+func _build_panel() -> void:
+	_panel = PanelContainer.new()
+	_panel.add_theme_stylebox_override("panel", _panel_style(Color(0.03, 0.06, 0.1, 0.96)))
+	_panel.anchor_left = 0.5
+	_panel.anchor_top = 0.5
+	_panel.anchor_right = 0.5
+	_panel.anchor_bottom = 0.5
+	_panel.offset_left = -290.0
+	_panel.offset_top = -250.0
+	_panel.offset_right = 290.0
+	_panel.offset_bottom = 250.0
+	_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
+	_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_panel.visible = false
+	add_child(_panel)
+	var margin := MarginContainer.new()
+	_panel.add_child(margin)
+	margin.add_theme_constant_override("margin_left", 18)
+	margin.add_theme_constant_override("margin_right", 18)
+	margin.add_theme_constant_override("margin_top", 14)
+	margin.add_theme_constant_override("margin_bottom", 14)
+	_panel_vbox = VBoxContainer.new()
+	_panel_vbox.add_theme_constant_override("separation", 6)
+	margin.add_child(_panel_vbox)
+
+
+func _build_radar() -> void:
+	_radar_panel = Control.new()
+	_radar_panel.anchor_left = 0.5
+	_radar_panel.anchor_top = 0.5
+	_radar_panel.anchor_right = 0.5
+	_radar_panel.anchor_bottom = 0.5
+	_radar_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_radar_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
+	_radar_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_radar_panel.visible = false
+	add_child(_radar_panel)
+	var bg := PanelContainer.new()
+	bg.add_theme_stylebox_override("panel", _panel_style(Color(0.02, 0.05, 0.09, 0.95)))
+	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_radar_panel.add_child(bg)
+	var margin := MarginContainer.new()
+	bg.add_child(margin)
+	margin.add_theme_constant_override("margin_left", 10)
+	margin.add_theme_constant_override("margin_right", 10)
+	margin.add_theme_constant_override("margin_top", 8)
+	margin.add_theme_constant_override("margin_bottom", 8)
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 4)
+	margin.add_child(vb)
+	_radar_title = Label.new()
+	_radar_title.text = "无人机远控 · 雷达扫描"
+	_radar_title.add_theme_font_size_override("font_size", 16)
+	_radar_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	vb.add_child(_radar_title)
+	_radar_view = RadarView.new()
+	_radar_view.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_radar_view.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	vb.add_child(_radar_view)
+	_radar_hint = Label.new()
+	_radar_hint.text = "方向键 / 十字键 调整航向 · 约 10 秒可抵近敌岛"
+	_radar_hint.add_theme_font_size_override("font_size", 12)
+	_radar_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_radar_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	vb.add_child(_radar_hint)
+
+
+# ---------------------------------------------------------------- 面板
+
+func is_panel_open() -> bool:
+	return _panel != null and _panel.visible
+
+
+func current_panel() -> String:
+	return _panel_mode if is_panel_open() else ""
+
+
+func toggle_panel(mode: String) -> void:
+	if is_panel_open() and _panel_mode == mode:
+		close_panel()
+	else:
+		open_panel(mode)
+
+
+func open_panel(mode: String) -> void:
+	_panel_mode = mode
+	_selected = 0
+	_rebuild_panel()
+	_panel.visible = true
+	_refresh_panel()
+
+
+func close_panel() -> void:
+	if _panel:
+		_panel.visible = false
+
+
+func nav(delta: int) -> void:
+	var count := _row_count(_panel_mode)
+	if count <= 0:
+		return
+	_selected = clampi(_selected + delta, 0, count - 1)
+
+
+func selected_row() -> int:
+	return _selected
+
+
+func selected_tech_id() -> String:
+	if _panel_mode != PANEL_RESEARCH:
+		return ""
+	var techs := GameConst.RESEARCH_TECHS
+	if _selected >= 0 and _selected < techs.size():
+		return String(techs[_selected]["id"])
+	return ""
+
+
+func _rebuild_panel() -> void:
+	for c in _panel_vbox.get_children():
+		c.free()
+	_panel_rows.clear()
+	_panel_title = Label.new()
+	_panel_title.add_theme_font_size_override("font_size", 22)
+	_panel_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_panel_vbox.add_child(_panel_title)
+	var count := _row_count(_panel_mode)
+	for i in range(count):
+		var lbl := Label.new()
+		lbl.add_theme_font_size_override("font_size", 15)
+		lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_panel_vbox.add_child(lbl)
+		_panel_rows.append(lbl)
+	if _panel_mode == PANEL_AIM:
+		var preview := AimPreview.new()
+		preview.hud = self
+		preview.custom_minimum_size = Vector2(0, 118 if _compact else 168)
+		preview.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		preview.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_panel_vbox.add_child(preview)
+		_aim_preview = preview
+	else:
+		_aim_preview = null
+	_panel_footer = Label.new()
+	_panel_footer.add_theme_font_size_override("font_size", 12)
+	_panel_footer.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_panel_footer.add_theme_color_override("font_color", Color(0.7, 0.76, 0.84))
+	_panel_vbox.add_child(_panel_footer)
+
+
+func _row_count(mode: String) -> int:
+	match mode:
+		PANEL_RESEARCH:
+			return GameConst.RESEARCH_TECHS.size()
+		PANEL_OPS:
+			return 6
+		PANEL_AIM:
+			return 4
+		_:
+			return 7
+
+
+func _refresh_panel() -> void:
+	if _panel_title == null:
+		return
+	match _panel_mode:
+		PANEL_RESEARCH:
+			_panel_title.text = "研究所 · 研究树"
+		PANEL_OPS:
+			_panel_title.text = "作战面板 · 弩炮与无人机"
+		PANEL_AIM:
+			_panel_title.text = "弩炮瞄准"
+		_:
+			_panel_title.text = "我的物资"
+	var selectable := _panel_mode == PANEL_RESEARCH or _panel_mode == PANEL_OPS
+	for i in range(_panel_rows.size()):
+		var prefix := "▶ " if i == _selected and selectable else "   "
+		(_panel_rows[i] as Label).text = prefix + _row_text(_panel_mode, i)
+		if i == _selected and selectable:
+			(_panel_rows[i] as Label).add_theme_color_override("font_color", Color(1.0, 0.88, 0.55))
+		else:
+			(_panel_rows[i] as Label).add_theme_color_override("font_color", Color(0.92, 0.94, 0.97))
+	if _panel_footer:
+		var kb := state.kind == "keyboard"
+		if _panel_mode == PANEL_RESEARCH:
+			_panel_footer.text = ("上下选择 · 回车 开始研究 · Backspace 关闭" if kb else "十字键选择 · A 开始研究 · B 关闭")
+		elif _panel_mode == PANEL_OPS:
+			_panel_footer.text = ("上下选择 · 回车 执行 · Backspace 关闭" if kb else "十字键选择 · A 执行 · B 关闭")
+		elif _panel_mode == PANEL_AIM:
+			_panel_footer.text = ("↑↓ 仰角 · ←→ 方位 · 回车 发射 · Backspace 取消" if kb else "↑↓ 仰角 · ←→ 方位 · A 发射 · B 取消")
+		else:
+			_panel_footer.text = ("按 Tab 关闭" if kb else "按 BACK 关闭")
+	if _aim_preview != null and is_instance_valid(_aim_preview):
+		_aim_preview.queue_redraw()
+
+
+func _row_text(mode: String, i: int) -> String:
+	match mode:
+		PANEL_RESEARCH:
+			var techs := GameConst.RESEARCH_TECHS
+			if i >= techs.size():
+				return ""
+			var t: Dictionary = techs[i]
+			var id := String(t["id"])
+			var st := state.tech_state(id)
+			var status := ""
+			match st:
+				"done":
+					status = "已完成"
+				"researching":
+					status = "研究中 %.0f%%" % (state.research_progress_ratio() * 100.0)
+				"available":
+					status = "可研究  %.0f秒  [%s]" % [float(t["time"]), state.cost_text(t["cost"])]
+				_:
+					var req_names: Array = []
+					for req in t["requires"]:
+						req_names.append(String(GameConst.tech_def(String(req)).get("name", req)))
+					status = "未解锁（需：%s）" % "、".join(req_names)
+			var mark := "★ " if st == "done" else ""
+			return "%s%s  ——  %s" % [mark, String(t["name"]), status]
+		PANEL_OPS:
+			return _ops_row_text(i)
+		PANEL_AIM:
+			return _aim_row_text(i)
+		_:
+			return _resources_row_text(i)
+
+
+func _aim_row_text(i: int) -> String:
+	var target := _current_target()
+	var plot := aim_plot_data()
+	if plot.is_empty():
+		if i == 2:
+			return "目标：未选择（%s 切换）" % key_name("cycle")
+		if i == 3:
+			return "无法瞄准目标"
+	var dist: float = float(plot.get("dist", 0.0))
+	var target_bearing: float = float(plot.get("target_bearing", 0.0))
+	var bearing_diff: float = float(plot.get("bearing_diff", 0.0))
+	var range_now: float = float(plot.get("range", 0.0))
+	match i:
+		0:
+			return "水平方位：%d°" % int(round(state.aim_bearing))
+		1:
+			return "垂直仰角：%d°（理论射程 %d）" % [int(round(state.aim_elevation)), int(round(range_now))]
+		2:
+			return "目标：%s   距离 %d   目标方位 %d°   偏差 %d°" % [target.display_name, int(round(dist)), int(round(target_bearing)), int(round(bearing_diff))]
+		_:
+			var suggested: float = float(plot.get("suggested", 45.0))
+			var ok: bool = bool(plot.get("hit", false))
+			return "建议仰角 %d°（射程偏差 %d，容差 ±%d）%s" % [int(round(suggested)), int(round(range_now - dist)), GameConst.BALLISTA_HIT_RANGE_TOL, "  ✔ 可命中" if ok else ""]
+
+
+## 供瞄准面板与弹道预览共享的瞄准数据。
+func aim_plot_data() -> Dictionary:
+	var target := _current_target()
+	if target == null or state == null or state.island == null or state.island.base_node == null:
+		return {}
+	var ballista_pos := _ballista_origin()
+	var to_target: Vector3 = target.island.base_node.global_position - ballista_pos
+	var dist := Vector2(to_target.x, to_target.z).length()
+	var target_bearing := rad_to_deg(atan2(to_target.x, to_target.z))
+	var diff := wrapf(state.aim_bearing - target_bearing, -180.0, 180.0)
+	var range_now := GameConst.ballista_range_for(state.aim_elevation)
+	var apex := pow(GameConst.BALLISTA_SHOT_SPEED * sin(deg_to_rad(state.aim_elevation)), 2.0) / (2.0 * GameConst.BALLISTA_GRAVITY)
+	var hit := absf(diff) <= GameConst.BALLISTA_HIT_ANGLE_TOL and absf(range_now - dist) <= GameConst.BALLISTA_HIT_RANGE_TOL
+	return {
+		"dist": dist,
+		"target_bearing": target_bearing,
+		"bearing_diff": diff,
+		"range": range_now,
+		"apex": apex,
+		"hit": hit,
+		"suggested": GameConst.ballista_elevation_for(dist),
+	}
+
+
+## 按输入设备返回按键提示（键鼠玩家只看到键鼠，手柄玩家只看到手柄）。
+func key_name(action: String) -> String:
+	var kb := state != null and state.kind == "keyboard"
+	match action:
+		"confirm":
+			return "回车" if kb else "A"
+		"close":
+			return "Backspace" if kb else "B"
+		"nav":
+			return "W/S" if kb else "十字键"
+		"cycle":
+			return "E" if kb else "Y"
+		"fire":
+			return "F" if kb else "X"
+		"menu":
+			return "Esc" if kb else "START"
+		"build":
+			return "Q" if kb else "RB 作战面板"
+		"panel_research":
+			return "R" if kb else "LB"
+		"panel_ops":
+			return "T" if kb else "RB"
+		"panel_resources":
+			return "Tab" if kb else "BACK"
+		"detonate":
+			return "F" if kb else "X"
+	return ""
+
+
+func _current_target() -> PlayerState:
+	if game == null or state.target_index < 0 or state.target_index >= game.players.size():
+		return null
+	return game.players[state.target_index]
+
+
+func _ballista_origin() -> Vector3:
+	if state.island == null or state.island.base_node == null:
+		return Vector3.ZERO
+	if state.ballista_nodes.size() > 0:
+		var node = state.ballista_nodes[state.ballista_nodes.size() - 1]
+		if is_instance_valid(node):
+			return (node as Node3D).global_position
+	return state.island.base_node.global_position
+
+
+func _resources_row_text(i: int) -> String:
+	if i < GameConst.RESOURCES.size():
+		var r: Dictionary = GameConst.RESOURCES[i]
+		return "%s：%d" % [String(r["name"]), state.get_resource(String(r["id"]))]
+	match i - GameConst.RESOURCES.size():
+		0:
+			return "基地耐久：%d / %d" % [state.base_hp, GameConst.BASE_HP]
+		1:
+			if not state.lab_alive:
+				return "研究所：被摧毁（%d 秒后修复）" % ceili(state.lab_respawn_timer)
+			if state.current_research != "":
+				return "研究所：研究中 · %s" % String(GameConst.tech_def(state.current_research).get("name", ""))
+			return "研究所：就绪"
+		2:
+			return "弩炮：Lv.%d（伤害 %d）" % [state.ballista_level, state.ballista_damage()]
+		_:
+			return "%s · 下一名 %d 秒" % [state.npc_line(), ceili(state.npc_spawn_timer)]
+
+
+func _ops_row_text(i: int) -> String:
+	match i:
+		0:
+			if state.ballista_level >= GameConst.BALLISTA_MAX_LEVEL:
+				return "建造弩炮：已满级 Lv.%d" % state.ballista_level
+			if not state.tech_done("ballista"):
+				return "建造弩炮：需先研究「弩炮图纸」"
+			var cost: Dictionary = state.next_ballista_cost()
+			return "建造弩炮 Lv.%d：[%s]" % [state.ballista_level + 1, state.cost_text(cost)]
+		1:
+			if not state.tech_done("drone_factory"):
+				return "生产无人机主体：需研究「无人机生产线发射塔」"
+			if state.drone != null and is_instance_valid(state.drone):
+				return "生产无人机主体：已有无人机在执行任务"
+			if state.drone_ready:
+				return "生产无人机主体：已生产完成（待发射）"
+			return "生产无人机主体：[%s]" % state.cost_text(GameConst.DRONE_BODY_COST)
+		2:
+			if not state.tech_done("drone_bomb"):
+				return "挂载航弹：需研究「无人机航弹」"
+			if not state.drone_ready:
+				return "挂载航弹：请先生产无人机主体"
+			if state.drone_has_bomb:
+				return "挂载航弹：已挂载（命中造成 %d 伤害）" % GameConst.DRONE_BOMB_DAMAGE
+			return "挂载航弹：[%s]" % state.cost_text(GameConst.DRONE_BOMB_COST)
+		3:
+			var avail := state.available_controllers()
+			if avail.is_empty():
+				return "飞控模块：需研究「自动/远控/编程飞控」"
+			var label := "未选择"
+			match state.drone_controller:
+				"auto":
+					label = "自动飞控（70% 飞丢）"
+				"remote":
+					label = "远控飞控（雷达 30×30）"
+				"programmable":
+					label = "编程飞控（占位，编程输入未开放）"
+			return "飞控模块：%s（%s 切换）" % [label, key_name("confirm")]
+		4:
+			if state.drone != null and is_instance_valid(state.drone):
+				return "发射无人机：任务执行中"
+			if not state.drone_ready:
+				return "发射无人机：请先生产主体"
+			if state.drone_controller == "":
+				return "发射无人机：请先选择飞控模块"
+			if state.drone_controller == "programmable":
+				return "发射无人机：编程飞控为占位模块，暂不可发射"
+			return "发射无人机：准备就绪（%s 发射）" % key_name("confirm")
+		_:
+			if not state.tech_done("sky_guard"):
+				return "装填拦截弹：需研究「苍穹」防卫系统"
+			if state.aa_ammo >= GameConst.AA_MAX_AMMO:
+				return "装填拦截弹：已满 %d/%d" % [state.aa_ammo, GameConst.AA_MAX_AMMO]
+			return "装填拦截弹：[%s]  当前 %d/%d（冷却 %.0f 秒/弹）" % [state.cost_text(GameConst.INTERCEPTOR_COST), state.aa_ammo, GameConst.AA_MAX_AMMO, state.aa_cooldown_max()]
+
+
+# ---------------------------------------------------------------- 雷达
+
+func radar_active() -> bool:
+	return _radar_panel != null and _radar_panel.visible
+
+
+func show_radar(drone: Drone) -> void:
+	_radar_drone = drone
+	_radar_panel.visible = true
+
+
+func hide_radar() -> void:
+	_radar_drone = null
+	if _radar_panel:
+		_radar_panel.visible = false
+
+
+func _update_radar(delta: float) -> void:
+	if _radar_drone == null or not is_instance_valid(_radar_drone) or not _radar_drone.alive:
+		hide_radar()
+		return
+	var vp_size: Vector2 = get_viewport_rect().size
+	var side: float = maxf(180.0, minf(vp_size.x, vp_size.y) * 0.74)
+	if _compact:
+		side = maxf(150.0, minf(vp_size.x, vp_size.y) * 0.62)
+	_radar_panel.offset_left = -side * 0.5 - 10.0
+	_radar_panel.offset_right = side * 0.5 + 10.0
+	_radar_panel.offset_top = -side * 0.5 - 10.0
+	_radar_panel.offset_bottom = side * 0.5 + 50.0
+	_radar_view.custom_minimum_size = Vector2(side - 20.0, side - 20.0)
+	_radar_view.time += delta
+	_radar_view.set_cells(_radar_drone.scan_grid())
+	var kb := state.kind == "keyboard"
+	_radar_hint.text = ("方向键调整航向 · %s 手动引爆航弹" % key_name("detonate") if kb else "十字键/左摇杆 调整航向 · %s 手动引爆航弹" % key_name("detonate")) + " · 已飞行 %.0f 秒" % _radar_drone.elapsed
+
+
+# ---------------------------------------------------------------- 顶部信息
+
+func _refresh_top() -> void:
+	if _title:
+		_title.text = "%s · %s" % [state.island_name, state.display_name]
+		_title.add_theme_color_override("font_color", state.color)
+	if _res:
+		_res.text = state.resource_line()
+	if _hp:
+		_hp.value = float(state.base_hp)
+	if _info:
+		var parts: Array = [_research_line(), state.npc_line() + "（下一名 %d 秒）" % ceili(state.npc_spawn_timer)]
+		if state.tech_done("sky_guard"):
+			parts.append(state.aa_ammo_line())
+		if state.drone_ready:
+			parts.append("无人机待发")
+		elif state.drone != null and is_instance_valid(state.drone):
+			parts.append("无人机执行中")
+		_info.text = "   ".join(parts)
+	if _weapon:
+		var cd_text := ("%.1f 秒" % state.cooldown) if state.cooldown > 0.0 else "就绪"
+		_weapon.text = "弩炮 Lv.%d（伤害 %d）  冷却 %s" % [state.ballista_level, state.ballista_damage(), cd_text]
+	if _target:
+		_target.text = "目标：%s" % (state.target_display if state.target_display != "" else "未选择（%s 切换）" % key_name("cycle"))
+	if _hint and not _compact:
+		var hint_text := _hint_text()
+		if _hint.text != hint_text:
+			_hint.text = hint_text
+
+
+func _research_line() -> String:
+	if not state.lab_alive:
+		return "研究所被毁 %ds" % ceili(state.lab_respawn_timer)
+	if state.current_research != "":
+		var def := GameConst.tech_def(state.current_research)
+		return "研究 %s %.0f%%" % [String(def.get("name", "")), state.research_progress_ratio() * 100.0]
+	return "研究所就绪"
+
+
+func _hint_text() -> String:
+	var kb := state.kind == "keyboard"
+	var text := ""
+	if kb:
+		text = "WASD/方向键 移动 · 滚轮缩放 · 左键或 1/2/3 采集\nQ 造弩炮 · F 瞄准发射 · E 换目标 · R 研究所 · T 作战面板\nTab 物资 · Esc 菜单"
+	else:
+		text = "左摇杆 移动 · 十字键缩放 · 右摇杆圆形光标 · A 指派采集\nX 瞄准发射 · Y 换目标 · LB 研究所 · RB 作战\nBACK 物资 · START 菜单"
+	if state.drone != null and is_instance_valid(state.drone) and state.drone.mode == "remote":
+		if kb:
+			text += "\n遥控中：方向键 调整航向 · F 手动引爆航弹"
+		else:
+			text += "\n遥控中：十字键/左摇杆 调整航向 · X 手动引爆航弹"
+	return text
+
+
+# ---------------------------------------------------------------- 反馈
+
+func flash_hint(text: String) -> void:
+	if _flash == null:
+		return
+	_flash.text = text
+	_flash.modulate.a = 1.0
+	_flash_time = 2.6
+
+
+func flash_hit() -> void:
+	_hit_time = 0.7
+
+
+func show_defeated() -> void:
+	if _defeat:
+		_defeat.text = "游戏结束\n你已被淘汰"
+		_defeat.add_theme_font_size_override("font_size", 38)
+		_defeat.visible = true
+
+
+## 观战模式：淘汰后视口被缩小，隐藏常规 HUD，只保留游戏结束提示。
+func enter_spectator_mode() -> void:
+	if _top_panel:
+		_top_panel.visible = false
+	if _hint:
+		_hint.visible = false
+	if _hit_flash:
+		_hit_flash.color = Color(1, 0.12, 0.1, 0.0)
+	_hit_time = 0.0
+	close_panel()
+	hide_radar()
+	show_defeated()
+
+
+func _panel_style(color: Color) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = color
+	sb.set_corner_radius_all(8)
+	sb.border_color = Color(1, 1, 1, 0.08)
+	sb.set_border_width_all(1)
+	return sb
+
+
+class LowHpBorder:
+	extends Control
+	var hud: PlayerHUD = null
+
+	func _draw() -> void:
+		if hud == null or hud.state == null or not hud.state.is_low_hp():
+			return
+		var t: float = hud._low_hp_time
+		var pulse: float = 0.5 + 0.5 * sin(t * 2.2)
+		var base: float = 0.16 + 0.24 * pulse
+		var s: Vector2 = size
+		var band := 10.0
+		for layer in range(4):
+			var inset: float = layer * band
+			var alpha: float = maxf(base * (1.0 - layer * 0.24), 0.0)
+			var col := Color(1.0, 0.08, 0.06, alpha)
+			draw_rect(Rect2(Vector2(inset, inset), Vector2(s.x - inset * 2.0, band)), col, true)
+			draw_rect(Rect2(Vector2(inset, s.y - inset - band), Vector2(s.x - inset * 2.0, band)), col, true)
+			draw_rect(Rect2(Vector2(inset, inset + band), Vector2(band, s.y - inset * 2.0 - band * 2.0)), col, true)
+			draw_rect(Rect2(Vector2(s.x - inset - band, inset + band), Vector2(band, s.y - inset * 2.0 - band * 2.0)), col, true)

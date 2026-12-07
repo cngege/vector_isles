@@ -1,0 +1,1233 @@
+extends Node3D
+## 对局主控：分屏、随机岛屿、NPC 刷新、研究、弩炮/无人机/苍穹防卫、对局菜单。
+## 固定环境（天空盒/海面/太阳）来自 game.tscn 与共享资源；岛屿与单位运行时生成。
+
+@onready var island_root: Node3D = $IslandRoot
+@onready var split_screen: Control = $SplitScreen
+@onready var victory_layer: CanvasLayer = $VictoryLayer
+
+const Session = preload("res://scripts/core/game_session.gd")
+
+var players: Array = []
+var islands: Array = []
+var rigs: Array = []
+var rng := RandomNumberGenerator.new()
+var finished := false
+var menu_open := false
+var projectiles: Array = []
+var elapsed_time := 0.0
+
+var _pause_layer: CanvasLayer = null
+var _settlement_root: Control = null
+var _layout_root: Control = null
+var _player_cells: Array = []
+var elimination_order: Array = []
+
+
+func _ready() -> void:
+	if Session.players.is_empty():
+		Session.setup_debug(int(ProjectSettings.get_setting("vector_isles/debug_player_count", 2)))
+	var count: int = clampi(Session.players.size(), GameConst.MIN_PLAYERS, GameConst.MAX_PLAYERS)
+	rng.randomize()
+	var centers: Array = []
+	var radii: Array = []
+	var angle_offset: float = rng.randf_range(0.0, TAU)
+	for i in range(count):
+		var ang: float = angle_offset + TAU * float(i) / float(count) + rng.randf_range(-0.22, 0.22)
+		var dist: float = 105.0 + rng.randf_range(0.0, 22.0)
+		centers.append(Vector3(cos(ang) * dist, 0.0, sin(ang) * dist))
+		radii.append(rng.randf_range(24.0, 30.0))
+	_layout_root = Control.new()
+	_layout_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_layout_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	split_screen.add_child(_layout_root)
+	for i in range(count):
+		var cell := Control.new()
+		cell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		cell.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		cell.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_player_cells.append(cell)
+		_create_player(i, centers[i], radii[i], cell)
+	_apply_layout()
+	for p in players:
+		for k in range(GameConst.WORKER_COUNT):
+			_spawn_npc(p.index, true)
+		p.npc_spawn_timer = GameConst.NPC_SPAWN_INTERVAL
+		rigs[p.index].hud.flash_hint("在研究所解锁模块，生产无人机，摧毁敌岛基地！")
+
+
+# ---------------------------------------------------------------- 初始化
+
+## 根据存活状态重建分屏布局：存活玩家占主区域，已结束玩家缩小到底部观战条。
+func _apply_layout() -> void:
+	if _layout_root == null:
+		return
+	for cell in _player_cells:
+		var parent := (cell as Control).get_parent()
+		if parent != null:
+			parent.remove_child(cell)
+	for child in _layout_root.get_children():
+		child.free()
+	var alive_cells: Array = []
+	var dead_cells: Array = []
+	for i in range(players.size()):
+		if players[i].alive:
+			alive_cells.append(_player_cells[i])
+		else:
+			dead_cells.append(_player_cells[i])
+	for cell in _player_cells:
+		(cell as Control).size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		(cell as Control).size_flags_vertical = Control.SIZE_EXPAND_FILL
+		(cell as Control).mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if dead_cells.is_empty():
+		var box := _make_player_box(alive_cells)
+		box.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		_layout_root.add_child(box)
+		return
+	var vbox := VBoxContainer.new()
+	vbox.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	vbox.add_theme_constant_override("separation", 4)
+	vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_layout_root.add_child(vbox)
+	if not alive_cells.is_empty():
+		var main := _make_player_box(alive_cells)
+		main.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		main.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		vbox.add_child(main)
+	var bottom := HBoxContainer.new()
+	bottom.add_theme_constant_override("separation", 4)
+	bottom.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bottom.custom_minimum_size = Vector2(0, 138)
+	bottom.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	for cell in dead_cells:
+		bottom.add_child(cell)
+	vbox.add_child(bottom)
+
+
+func _make_player_box(cells: Array) -> Control:
+	var n := cells.size()
+	if n <= 0:
+		return Control.new()
+	if n == 1:
+		return cells[0]
+	if n == 2:
+		var hbox := HBoxContainer.new()
+		hbox.add_theme_constant_override("separation", 4)
+		hbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		for cell in cells:
+			hbox.add_child(cell)
+		return hbox
+	if n == 3:
+		var hbox := HBoxContainer.new()
+		hbox.add_theme_constant_override("separation", 4)
+		hbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var left := VBoxContainer.new()
+		left.add_theme_constant_override("separation", 4)
+		left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		left.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		left.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		left.add_child(cells[0])
+		left.add_child(cells[1])
+		hbox.add_child(left)
+		hbox.add_child(cells[2])
+		return hbox
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	for cell in cells:
+		grid.add_child(cell)
+	return grid
+
+
+func _create_player(index: int, center: Vector3, radius: float, cell: Control) -> void:
+	var data: Dictionary = Session.players[index]
+	var state := PlayerState.new()
+	state.index = index
+	state.display_name = String(data["name"])
+	state.color = data["color"]
+	state.kind = String(data["kind"])
+	state.joy_device = int(data["joy_device"])
+	state.island_name = GameConst.ISLAND_NAMES[rng.randi_range(0, GameConst.ISLAND_NAMES.size() - 1)]
+	add_child(state)
+	players.append(state)
+
+	var layer_mask: int = Visibility.island_layer(index)
+	var island := IslandBuilder.build(index, center, radius, rng, state, layer_mask)
+	island_root.add_child(island)
+	state.island = island
+	islands.append(island)
+
+	state.eliminated.connect(_on_player_eliminated)
+	state.research_completed.connect(_on_research_completed.bind(index))
+
+	var svc := SubViewportContainer.new()
+	svc.stretch = true
+	svc.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	svc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	svc.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	svc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	cell.add_child(svc)
+
+	var vp := SubViewport.new()
+	vp.world_3d = get_world_3d()
+	vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	vp.msaa_3d = Viewport.MSAA_2X
+	vp.gui_disable_input = true
+	svc.add_child(vp)
+
+	var cam := Camera3D.new()
+	cam.fov = 48.0
+	cam.near = 0.5
+	cam.far = 700.0
+	cam.cull_mask = Visibility.camera_mask(layer_mask)
+	vp.add_child(cam)
+	cam.current = true
+
+	var hud_layer := CanvasLayer.new()
+	vp.add_child(hud_layer)
+	var hud := PlayerHUD.new()
+	hud_layer.add_child(hud)
+	hud.setup(state, index)
+	hud.game = self
+
+	var rig := PlayerRig.new()
+	rig.game = self
+	add_child(rig)
+	rig.setup(state, cam, hud, svc, center, radius, self)
+	rigs.append(rig)
+
+
+# ---------------------------------------------------------------- 输入（键鼠事件；手柄轮询在 PlayerRig）
+
+func _unhandled_input(event: InputEvent) -> void:
+	if finished:
+		if event is InputEventKey and event.pressed and not event.echo:
+			if event.keycode == KEY_ESCAPE:
+				_return_to_menu()
+			elif event.keycode == KEY_SPACE or event.keycode == KEY_ENTER or event.keycode == KEY_KP_ENTER:
+				if settlement_visible():
+					_restart_match()
+				else:
+					_return_to_menu()
+		elif event is InputEventJoypadButton and event.pressed:
+			if event.button_index == JOY_BUTTON_A:
+				# 结算画面：优先点击当前聚焦按钮（手柄无法依赖 ui_accept 时也能返回主菜单）
+				if not _activate_settlement_focus():
+					if settlement_visible():
+						_restart_match()
+					else:
+						_return_to_menu()
+				get_viewport().set_input_as_handled()
+			elif event.button_index == JOY_BUTTON_B or event.button_index == JOY_BUTTON_START:
+				_return_to_menu()
+		return
+	if menu_open:
+		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
+			get_viewport().set_input_as_handled()
+			close_menu()
+		return
+	var kb := _keyboard_index()
+	if kb < 0:
+		return
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
+		if rigs[kb].hud.is_panel_open():
+			rigs[kb].hud.close_panel()
+		else:
+			toggle_menu()
+		return
+	if rigs[kb].hud.is_panel_open():
+		return
+	if event is InputEventMouseButton and event.pressed:
+		match event.button_index:
+			MOUSE_BUTTON_LEFT:
+				_mouse_click_gather(kb, rigs[kb])
+			MOUSE_BUTTON_WHEEL_UP:
+				rigs[kb].add_zoom(-0.08)
+			MOUSE_BUTTON_WHEEL_DOWN:
+				rigs[kb].add_zoom(0.08)
+
+
+func _keyboard_index() -> int:
+	for i in range(players.size()):
+		if String(players[i].kind) == "keyboard":
+			return i
+	return -1
+
+
+func _mouse_click_gather(index: int, rig: PlayerRig) -> void:
+	if rig.view_container == null or rig.view_container.size.x <= 1.0:
+		return
+	var local: Vector2 = rig.view_container.get_local_mouse_position()
+	if not Rect2(Vector2.ZERO, rig.view_container.size).has_point(local):
+		return
+	var point: Vector3 = rig.ground_at(local)
+	if not is_finite(point.x):
+		return
+	order_gather(index, point)
+
+
+# ---------------------------------------------------------------- 菜单 / 结束
+
+func toggle_menu() -> void:
+	if finished:
+		return
+	if menu_open:
+		close_menu()
+		return
+	menu_open = true
+	get_tree().paused = true
+	_pause_layer = CanvasLayer.new()
+	_pause_layer.layer = 20
+	_pause_layer.process_mode = Node.PROCESS_MODE_ALWAYS
+	add_child(_pause_layer)
+	var menu := PauseMenu.new()
+	_pause_layer.add_child(menu)
+	menu.resume_requested.connect(close_menu)
+	menu.exit_requested.connect(_return_to_menu)
+
+
+func close_menu() -> void:
+	menu_open = false
+	get_tree().paused = false
+	if _pause_layer != null:
+		_pause_layer.queue_free()
+		_pause_layer = null
+
+
+func _return_to_menu() -> void:
+	get_tree().paused = false
+	Session.reset()
+	get_tree().change_scene_to_file("res://scenes/main_menu.tscn")
+
+
+# ---------------------------------------------------------------- 每帧调度
+
+func _process(delta: float) -> void:
+	if finished or menu_open:
+		return
+	elapsed_time += delta
+	_tick_npc_spawns()
+	_check_sky_guard()
+	_prune_projectiles()
+
+
+func _tick_npc_spawns() -> void:
+	for p in players:
+		if not p.alive:
+			continue
+		if p.npc_spawn_timer <= 0.0:
+			if p.alive_npc_count() < GameConst.NPC_MAX:
+				_spawn_npc(p.index, false)
+			p.npc_spawn_timer = GameConst.NPC_SPAWN_INTERVAL
+
+
+func _spawn_npc(index: int, immediate: bool) -> void:
+	var st: PlayerState = players[index]
+	if st.island == null or not st.alive:
+		return
+	if st.alive_npc_count() >= GameConst.NPC_MAX:
+		return
+	var spawn_pos: Vector3
+	if st.island.mine_camp != null:
+		spawn_pos = st.island.mine_camp.global_position + Vector3(rng.randf_range(-2.5, 2.5), 0.3, rng.randf_range(-2.5, 2.5))
+	else:
+		spawn_pos = st.island.base_node.global_position + Vector3(rng.randf_range(-3, 3), 0.3, rng.randf_range(3, 5))
+	var worker := Worker.new()
+	worker.setup(st, st.island, self)
+	worker.position = spawn_pos
+	island_root.add_child(worker)
+	st.add_worker(worker)
+	Visibility.apply_layers(worker, st.island.layer_mask)
+	# 自动指派最近的可采集资源点
+	var best: ResourceNode = null
+	var best_d := 24.0
+	for node in st.island.resource_nodes:
+		if not is_instance_valid(node) or not node.is_harvestable():
+			continue
+		var d: float = spawn_pos.distance_to(node.global_position)
+		if d < best_d:
+			best_d = d
+			best = node
+	if best != null:
+		worker.assign(best)
+	if not immediate:
+		rigs[index].hud.flash_hint("矿场刷新了新 NPC（%s）" % st.npc_line())
+
+
+func _prune_projectiles() -> void:
+	var alive_list: Array = []
+	for p in projectiles:
+		if is_instance_valid(p):
+			alive_list.append(p)
+	projectiles = alive_list
+
+
+# ---------------------------------------------------------------- 天空防卫
+
+func _check_sky_guard() -> void:
+	for defender in players:
+		if not defender.alive or not defender.tech_done("sky_guard") or defender.sky_guard_cooldown > 0.0:
+			continue
+		if defender.island == null or defender.island.base_node == null:
+			continue
+		var guard_pos: Vector3 = defender.island.base_node.global_position
+		var target: Node3D = null
+		var attacker_index := -1
+		for attacker in players:
+			if attacker.index == defender.index or target != null:
+				continue
+			var d = attacker.drone
+			if d != null and is_instance_valid(d) and d.alive:
+				if guard_pos.distance_to(d.global_position) <= GameConst.SKY_GUARD_RADIUS:
+					target = d
+					attacker_index = attacker.index
+		if target == null:
+			for proj in projectiles:
+				if not is_instance_valid(proj):
+					continue
+				if proj.defender_index != defender.index:
+					continue
+				if guard_pos.distance_to(proj.global_position) <= GameConst.SKY_GUARD_RADIUS:
+					target = proj
+					attacker_index = proj.attacker_index
+					break
+		if target == null:
+			continue
+		if defender.aa_ammo <= 0:
+			if defender.aa_hint_timer <= 0.0:
+				defender.aa_hint_timer = 8.0
+				rigs[defender.index].hud.flash_hint("苍穹拦截弹耗尽：作战面板可装填（铁10 铜5）")
+			continue
+		_fire_interceptor(defender, target, attacker_index)
+
+
+func _fire_interceptor(defender: PlayerState, target: Node3D, attacker_index: int) -> void:
+	defender.aa_ammo = maxi(0, defender.aa_ammo - 1)
+	defender.interceptors_fired += 1
+	defender.sky_guard_cooldown = defender.aa_cooldown_max()
+	var layers := Visibility.layers_for_players([defender.index, attacker_index])
+	var from: Vector3
+	if defender.sky_guard_node != null and is_instance_valid(defender.sky_guard_node):
+		from = defender.sky_guard_node.global_position + Vector3(0.0, 4.0, 0.0)
+	else:
+		from = defender.island.base_node.global_position + Vector3(0.0, 8.0, 0.0)
+	Interceptor.launch(self, from, target, defender.color, layers, func() -> void:
+		if not is_instance_valid(target):
+			return
+		if target is Drone:
+			_drone_taken_down(target as Drone, defender.index)
+		elif target is Projectile:
+			(target as Projectile).intercept()
+	)
+	rigs[defender.index].hud.flash_hint("苍穹发射拦截弹（剩余 %d 枚，冷却 %.0f 秒）" % [defender.aa_ammo, defender.aa_cooldown_max()])
+
+
+func _drone_taken_down(drone: Drone, defender_index: int) -> void:
+	if drone == null or not drone.alive:
+		return
+	var pos: Vector3 = drone.global_position
+	var attacker: PlayerState = drone.state
+	Explosion.burst(self, pos, Color(0.7, 0.9, 1.0), Visibility.PUBLIC_LAYER, 1.3)
+	drone.take_down()
+	if attacker != null:
+		rigs[attacker.index].hud.flash_hint("无人机被“苍穹”防卫系统拦截")
+	if defender_index >= 0 and defender_index < players.size():
+		rigs[defender_index].hud.flash_hint("苍穹拦截成功")
+
+
+# ---------------------------------------------------------------- 玩家操作
+
+func order_gather(index: int, point: Vector3) -> void:
+	if finished or menu_open:
+		return
+	var st: PlayerState = players[index]
+	if not st.alive or st.island == null:
+		return
+	var best: ResourceNode = null
+	var best_dist := 16.0
+	for node in st.island.resource_nodes:
+		if not is_instance_valid(node) or not node.is_harvestable():
+			continue
+		var d: float = Vector2(node.global_position.x - point.x, node.global_position.z - point.z).length()
+		if d < best_dist:
+			best_dist = d
+			best = node
+	if best == null:
+		rigs[index].hud.flash_hint("这里附近没有可采集的资源")
+		return
+	for w in st.workers:
+		if is_instance_valid(w):
+			w.assign(best)
+	rigs[index].hud.flash_hint("NPC 前往采集：%s" % GameConst.resource_name(best.res_type))
+
+
+func order_gather_nearest(index: int, res_type: int) -> void:
+	var st: PlayerState = players[index]
+	if st.island == null:
+		return
+	var best: ResourceNode = null
+	var best_d := 100000.0
+	for node in st.island.resource_nodes:
+		if not is_instance_valid(node) or not node.is_harvestable() or node.res_type != res_type:
+			continue
+		var d: float = st.island.base_node.global_position.distance_to(node.global_position)
+		if d < best_d:
+			best_d = d
+			best = node
+	if best != null:
+		order_gather(index, best.global_position)
+
+
+func build_ballista(index: int) -> void:
+	if finished:
+		return
+	var st: PlayerState = players[index]
+	if not st.alive:
+		return
+	if not st.tech_done("ballista"):
+		rigs[index].hud.flash_hint("需先在研究所研究「弩炮图纸」")
+		return
+	if st.ballista_level >= GameConst.BALLISTA_MAX_LEVEL:
+		rigs[index].hud.flash_hint("弩炮已经达到满级")
+		return
+	var cost: Dictionary = st.next_ballista_cost()
+	if not st.can_afford(cost):
+		rigs[index].hud.flash_hint("资源不足：需要 %s" % st.cost_text(cost))
+		return
+	st.spend(cost)
+	st.ballista_level += 1
+	var node := Buildings.add_ballista(st.island, st.ballista_level)
+	st.ballista_nodes.append(node)
+	st.emit_changed()
+	rigs[index].hud.flash_hint("弩炮建造完成：等级 %d（伤害 %d）" % [st.ballista_level, st.ballista_damage()])
+
+
+## 打开弩炮瞄准面板（三阶段：先调整水平/垂直角度，再确认发射）
+func open_aim_panel(index: int) -> void:
+	if finished:
+		return
+	var st: PlayerState = players[index]
+	if not st.alive:
+		return
+	if st.ballista_level <= 0:
+		_hint(index, "需要弩炮：按 Q 建造（需先研究弩炮图纸）", "需要弩炮：在作战面板（RB）建造（需先研究弩炮图纸）")
+		return
+	var target := _resolve_target(st)
+	if target == null:
+		rigs[index].hud.flash_hint("没有可攻击的目标")
+		return
+	var origin := _ballista_origin(st)
+	var to_target: Vector3 = target.island.base_node.global_position - origin
+	var dist := Vector2(to_target.x, to_target.z).length()
+	st.aim_bearing = rad_to_deg(atan2(to_target.x, to_target.z))
+	st.aim_elevation = clampf(GameConst.ballista_elevation_for(dist), GameConst.BALLISTA_ELEVATION_MIN, GameConst.BALLISTA_ELEVATION_MAX)
+	st.emit_changed()
+	rigs[index].hud.open_panel(PlayerHUD.PANEL_AIM)
+	_hint(index, "调整方位/仰角后按回车 发射", "调整方位/仰角后按 A 发射")
+
+
+## 调整瞄准角度（dh：水平步进；de：仰角步进；单位=步进数）
+func adjust_aim(index: int, dh: float, de: float) -> void:
+	var st: PlayerState = players[index]
+	if st == null or not st.alive or st.ballista_level <= 0:
+		return
+	st.aim_bearing = fposmod(st.aim_bearing + dh * GameConst.BALLISTA_AIM_STEP, 360.0)
+	st.aim_elevation = clampf(st.aim_elevation + de * GameConst.BALLISTA_AIM_STEP, GameConst.BALLISTA_ELEVATION_MIN, GameConst.BALLISTA_ELEVATION_MAX)
+	st.emit_changed()
+
+
+func _ballista_origin(st: PlayerState) -> Vector3:
+	if st.ballista_nodes.size() > 0:
+		var node = st.ballista_nodes[st.ballista_nodes.size() - 1]
+		if is_instance_valid(node):
+			return (node as Node3D).global_position
+	if st.island != null and st.island.base_node != null:
+		return st.island.base_node.global_position
+	return Vector3.ZERO
+
+
+## 按当前瞄准角发射弩箭：水平方位与仰角共同决定弹道与是否命中。
+func fire_ballista_aimed(index: int) -> void:
+	if finished:
+		return
+	var st: PlayerState = players[index]
+	if not st.alive:
+		return
+	if st.ballista_level <= 0:
+		_hint(index, "需要弩炮：按 Q 建造（需先研究弩炮图纸）", "需要弩炮：在作战面板（RB）建造（需先研究弩炮图纸）")
+		return
+	if st.cooldown > 0.0:
+		rigs[index].hud.flash_hint("弩炮冷却中：%.1f 秒" % st.cooldown)
+		return
+	var target := _resolve_target(st)
+	if target == null:
+		rigs[index].hud.flash_hint("没有可攻击的目标")
+		return
+	# 从弩炮设备位置发射（修复：不再从基地中心飞出）
+	var from: Vector3 = _ballista_origin(st) + Vector3(0.0, 5.5, 0.0)
+	var to_target: Vector3 = target.island.base_node.global_position - from
+	var flat_dist := Vector2(to_target.x, to_target.z).length()
+	var target_bearing := rad_to_deg(atan2(to_target.x, to_target.z))
+	var bearing_diff := absf(wrapf(st.aim_bearing - target_bearing, -180.0, 180.0))
+	var range_now := GameConst.ballista_range_for(st.aim_elevation)
+	var hit := bearing_diff <= GameConst.BALLISTA_HIT_ANGLE_TOL and absf(range_now - flat_dist) <= GameConst.BALLISTA_HIT_RANGE_TOL
+	var dir := Vector3(sin(deg_to_rad(st.aim_bearing)), 0.0, cos(deg_to_rad(st.aim_bearing)))
+	var to: Vector3
+	if hit:
+		to = target.island.base_node.global_position + Vector3(0.0, 2.0, 0.0)
+	else:
+		to = Vector3(from.x + dir.x * range_now, 0.0, from.z + dir.z * range_now)
+	var damage: int = st.ballista_damage()
+	var layers := Visibility.layers_for_players([index, target.index])
+	var arc := clampf(sin(deg_to_rad(st.aim_elevation)) * range_now * 0.45, 6.0, 70.0)
+	var duration := clampf(1.4 + range_now / 160.0, 1.4, 3.4)
+	st.cooldown = GameConst.BALLISTA_FIRE_COOLDOWN
+	st.emit_changed()
+	var shot_color := st.color if hit else Color(0.45, 0.7, 1.0)
+	var projectile := Projectile.new()
+	projectile.attacker_index = index
+	projectile.defender_index = target.index
+	projectile.damage = damage
+	projectile.setup(from, to, shot_color, layers, func() -> void:
+		if not hit or not target.alive:
+			rigs[index].hud.flash_hint("弩箭落空（检查方位/仰角）")
+			return
+		target.take_damage(damage)
+		st.damage_dealt += damage
+		rigs[target.index].hud.flash_hit()
+		rigs[target.index].add_shake(0.35)
+		rigs[index].add_shake(0.1)
+		_spawn_damage_text(target.island.base_node.global_position, damage, st.color, layers)
+		rigs[target.index].hud.flash_hint("遭受%s弩炮攻击 -%d" % [st.display_name, damage])
+		rigs[index].hud.flash_hint("命中%s基地 -%d" % [target.display_name, damage])
+	, duration, arc)
+	add_child(projectile)
+	projectiles.append(projectile)
+	if hit:
+		rigs[index].hud.flash_hint("弩炮发射 → %s（方位 %d° / 仰角 %d°）" % [target.display_name, int(round(st.aim_bearing)), int(round(st.aim_elevation))])
+	else:
+		rigs[index].hud.flash_hint("弩炮发射（落空，方位偏差 %d°）" % int(round(bearing_diff)))
+
+
+func cycle_target(index: int) -> void:
+	if finished:
+		return
+	var st: PlayerState = players[index]
+	if not st.alive:
+		return
+	st.target_index = _next_target(st)
+	if st.target_index >= 0:
+		var t: PlayerState = players[st.target_index]
+		st.target_display = t.display_name
+		st.emit_changed()
+		rigs[index].hud.flash_hint("目标锁定：%s（%s）" % [t.display_name, t.island_name])
+	else:
+		st.target_display = ""
+		st.emit_changed()
+		rigs[index].hud.flash_hint("没有可攻击的目标")
+
+
+func _next_target(st: PlayerState) -> int:
+	var order: Array = []
+	for i in range(players.size()):
+		if i != st.index and players[i].alive:
+			order.append(i)
+	if order.is_empty():
+		return -1
+	if order.has(st.target_index):
+		var pos: int = order.find(st.target_index)
+		return order[(pos + 1) % order.size()]
+	return order[0]
+
+
+func _resolve_target(st: PlayerState) -> PlayerState:
+	if st.target_index >= 0 and st.target_index < players.size():
+		var t: PlayerState = players[st.target_index]
+		if t.alive and t != st:
+			return t
+	st.target_index = _next_target(st)
+	if st.target_index >= 0:
+		var next_t: PlayerState = players[st.target_index]
+		st.target_display = next_t.display_name
+		st.emit_changed()
+		return next_t
+	return null
+
+
+func _nearest_enemy_index(st: PlayerState) -> int:
+	var best := -1
+	var best_d := 100000.0
+	for p in players:
+		if p.index == st.index or not p.alive:
+			continue
+		var d: float = st.island.base_node.global_position.distance_to(p.island.base_node.global_position)
+		if d < best_d:
+			best_d = d
+			best = p.index
+	return best
+
+
+# ---------------------------------------------------------------- 研究 / 面板
+
+func start_research(index: int, tech_id: String) -> String:
+	if finished:
+		return "对局已结束"
+	var st: PlayerState = players[index]
+	if st == null or tech_id == "":
+		return "未选择研究项目"
+	var msg: String = st.start_research(tech_id)
+	rigs[index].hud.flash_hint(msg)
+	return msg
+
+
+func on_panel_confirm(index: int) -> void:
+	var hud: PlayerHUD = rigs[index].hud
+	var mode := hud.current_panel()
+	if mode == PlayerHUD.PANEL_RESEARCH:
+		start_research(index, hud.selected_tech_id())
+	elif mode == PlayerHUD.PANEL_OPS:
+		_ops_confirm(index, hud.selected_row())
+	elif mode == PlayerHUD.PANEL_AIM:
+		fire_ballista_aimed(index)
+
+
+func _ops_confirm(index: int, row: int) -> void:
+	match row:
+		0:
+			build_ballista(index)
+		1:
+			produce_drone(index)
+		2:
+			mount_bomb(index)
+		3:
+			cycle_drone_controller(index)
+		4:
+			launch_drone(index)
+		_:
+			reload_interceptor(index)
+
+
+## 手动装填苍穹拦截弹（消耗铁/铜；可连续装填多枚）
+func reload_interceptor(index: int) -> void:
+	if finished:
+		return
+	var st: PlayerState = players[index]
+	if st == null or not st.alive:
+		return
+	var msg: String = st.aa_reload()
+	rigs[index].hud.flash_hint(msg)
+
+
+func _on_research_completed(tech_id: String, player_index: int) -> void:
+	var st: PlayerState = players[player_index]
+	match tech_id:
+		"drone_factory":
+			Buildings.add_drone_pad(st.island, st)
+		"sky_guard":
+			Buildings.add_sky_guard(st.island, st)
+	var def := GameConst.tech_def(tech_id)
+	rigs[player_index].hud.flash_hint("研究完成：%s" % String(def.get("name", tech_id)))
+	if tech_id == "sky_guard_l2" or tech_id == "sky_guard_l3" or tech_id == "sky_guard_l4":
+		rigs[player_index].hud.flash_hint("苍穹升级完成：拦截冷却 %.0f 秒" % st.aa_cooldown_max())
+	st.emit_changed()
+
+
+# ---------------------------------------------------------------- 无人机
+
+func produce_drone(index: int) -> void:
+	if finished:
+		return
+	var st: PlayerState = players[index]
+	if not st.alive:
+		return
+	if not st.tech_done("drone_factory"):
+		rigs[index].hud.flash_hint("需先研究「无人机生产线发射塔」")
+		return
+	if st.drone != null and is_instance_valid(st.drone):
+		rigs[index].hud.flash_hint("已有一架无人机在执行任务")
+		return
+	if st.drone_ready:
+		rigs[index].hud.flash_hint("无人机主体已经生产完成")
+		return
+	if not st.can_afford(GameConst.DRONE_BODY_COST):
+		rigs[index].hud.flash_hint("资源不足：需要 %s" % st.cost_text(GameConst.DRONE_BODY_COST))
+		return
+	st.spend(GameConst.DRONE_BODY_COST)
+	st.drone_ready = true
+	st.emit_changed()
+	rigs[index].hud.flash_hint("无人机主体生产完成，可在作战面板挂载模块")
+
+
+func mount_bomb(index: int) -> void:
+	if finished:
+		return
+	var st: PlayerState = players[index]
+	if not st.tech_done("drone_bomb"):
+		rigs[index].hud.flash_hint("需先研究「无人机航弹」")
+		return
+	if not st.drone_ready:
+		rigs[index].hud.flash_hint("请先生产无人机主体")
+		return
+	if st.drone_has_bomb:
+		rigs[index].hud.flash_hint("航弹已经挂载")
+		return
+	if not st.can_afford(GameConst.DRONE_BOMB_COST):
+		rigs[index].hud.flash_hint("资源不足：需要 %s" % st.cost_text(GameConst.DRONE_BOMB_COST))
+		return
+	st.spend(GameConst.DRONE_BOMB_COST)
+	st.drone_has_bomb = true
+	st.emit_changed()
+	rigs[index].hud.flash_hint("已挂载无人机航弹（命中造成 %d 伤害）" % GameConst.DRONE_BOMB_DAMAGE)
+
+
+func cycle_drone_controller(index: int) -> void:
+	if finished:
+		return
+	var st: PlayerState = players[index]
+	var avail := st.available_controllers()
+	if avail.is_empty():
+		rigs[index].hud.flash_hint("需先研究飞控模块（自动/远控/编程）")
+		return
+	var pos: int = avail.find(st.drone_controller)
+	pos = (pos + 1) % avail.size()
+	st.drone_controller = String(avail[pos])
+	st.emit_changed()
+	rigs[index].hud.flash_hint("飞控模块：%s" % _controller_label(st.drone_controller))
+
+
+func _controller_label(controller: String) -> String:
+	match controller:
+		"auto":
+			return "自动飞控（70% 飞丢）"
+		"remote":
+			return "远控飞控（雷达 30×30）"
+		"programmable":
+			return "编程飞控（占位）"
+	return "无"
+
+
+func launch_drone(index: int, override: Dictionary = {}) -> Drone:
+	var st: PlayerState = players[index]
+	if finished or not st.alive:
+		return null
+	if not st.tech_done("drone_factory"):
+		rigs[index].hud.flash_hint("需先研究「无人机生产线发射塔」")
+		return null
+	if st.drone != null and is_instance_valid(st.drone):
+		rigs[index].hud.flash_hint("已有一架无人机在执行任务")
+		return null
+	if not st.drone_ready:
+		rigs[index].hud.flash_hint("请先生产无人机主体")
+		return null
+	var controller: String = String(override.get("controller", st.drone_controller))
+	if controller == "":
+		rigs[index].hud.flash_hint("请先选择飞控模块")
+		return null
+	if controller == "programmable":
+		rigs[index].hud.flash_hint("编程飞控为占位模块，编程输入界面将在后续阶段开放")
+		return null
+	var has_bomb: bool = bool(override.get("has_bomb", st.drone_has_bomb))
+	var target_index: int = int(override.get("target_index", _nearest_enemy_index(st)))
+	if target_index < 0 or target_index >= players.size():
+		rigs[index].hud.flash_hint("没有可攻击的目标")
+		return null
+	var target: PlayerState = players[target_index]
+	if not target.alive:
+		rigs[index].hud.flash_hint("目标已被摧毁")
+		return null
+	var lost := false
+	if controller == "auto":
+		var roll: float = float(override.get("lost_roll", rng.randf()))
+		lost = GameConst.autopilot_is_lost(roll)
+	var from: Vector3
+	if st.drone_pad_node != null and is_instance_valid(st.drone_pad_node):
+		from = st.drone_pad_node.global_position + Vector3(0.0, 1.5, 0.0)
+	else:
+		from = st.island.base_node.global_position + Vector3(0.0, 8.0, 0.0)
+	var target_point: Vector3 = target.island.base_node.global_position
+	if lost:
+		var offset := Vector3(rng.randf_range(-1.0, 1.0), 0.0, rng.randf_range(-1.0, 1.0))
+		if offset.length() < 0.1:
+			offset = Vector3(1, 0, 0)
+		target_point += offset.normalized() * GameConst.AUTOPILOT_LOST_OFFSET
+	var drone := Drone.new()
+	add_child(drone)
+	drone.setup(self, st, controller, has_bomb, lost, target_index, from, target_point)
+	drone.finished.connect(_on_drone_finished)
+	st.drone = drone
+	st.drone_ready = false
+	st.drone_has_bomb = false
+	st.drones_launched += 1
+	st.emit_changed()
+	if controller == "remote":
+		rigs[index].hud.show_radar(drone)
+	# 发射后关闭面板，避免面板输入路由阻塞无人机方向控制
+	rigs[index].hud.close_panel()
+	var lost_text := "（自动飞控有 70% 概率飞丢）" if controller == "auto" else ""
+	rigs[index].hud.flash_hint("无人机已发射：%s%s" % [_controller_label(controller), lost_text])
+	return drone
+
+
+func get_remote_drone(index: int) -> Drone:
+	if index < 0 or index >= players.size():
+		return null
+	var st: PlayerState = players[index]
+	if st.drone != null and is_instance_valid(st.drone) and st.drone.alive and st.drone.mode == "remote":
+		return st.drone
+	return null
+
+
+## 远控无人机手动引爆：若附近有敌方设施则用航弹结算，否则只爆炸。
+func detonate_remote_drone(index: int) -> void:
+	if finished:
+		return
+	var st: PlayerState = players[index]
+	if st == null or not st.alive:
+		return
+	var drone := get_remote_drone(index)
+	if drone == null:
+		rigs[index].hud.flash_hint("当前没有可引爆的远控无人机")
+		return
+	if not drone.has_bomb:
+		rigs[index].hud.flash_hint("无人机未挂载航弹，无法引爆")
+		return
+	var facility := find_enemy_facility(index, drone.global_position, GameConst.DRONE_DETONATE_RADIUS)
+	if facility.is_empty():
+		Explosion.burst(self, drone.global_position + Vector3(0, -8, 0), Color(1.0, 0.6, 0.2), Visibility.PUBLIC_LAYER, 1.2)
+		rigs[index].hud.flash_hint("手动引爆航弹：附近没有敌方目标")
+	else:
+		var target: PlayerState = facility["player"]
+		Explosion.burst(self, drone.global_position + Vector3(0, -8, 0), Color(1.0, 0.6, 0.2), Visibility.layers_for_players([index, target.index]), 1.5)
+		_apply_bomb(st, target, String(facility["kind"]), facility.get("node", null))
+		rigs[index].hud.flash_hint("手动引爆航弹：命中%s的%s" % [target.display_name, _kind_name(String(facility["kind"]))])
+	drone.take_down()
+
+
+func _on_drone_finished(drone: Drone) -> void:
+	if not is_instance_valid(drone):
+		return
+	var owner_state: PlayerState = drone.state
+	if owner_state != null and owner_state.drone == drone:
+		owner_state.drone = null
+		owner_state.emit_changed()
+		if drone.mode == "remote":
+			rigs[owner_state.index].hud.hide_radar()
+	drone.queue_free()
+
+
+func on_auto_drone_arrived(drone: Drone) -> void:
+	var st: PlayerState = drone.state
+	if drone.lost:
+		Explosion.burst(self, drone.global_position + Vector3(0, -8, 0), st.color, Visibility.layers_for_players([st.index]), 1.2)
+		rigs[st.index].hud.flash_hint("自动飞控无人机飞丢了，未抵达敌岛上空")
+		return
+	if drone.target_index < 0 or drone.target_index >= players.size():
+		return
+	var target: PlayerState = players[drone.target_index]
+	if not target.alive:
+		rigs[st.index].hud.flash_hint("目标已被摧毁，无人机自毁")
+		return
+	Explosion.burst(self, drone.global_position + Vector3(0, -8, 0), Color(1.0, 0.6, 0.2), Visibility.layers_for_players([st.index, target.index]), 1.5)
+	var roll := rng.randf()
+	var kind := "base"
+	if roll < 0.55:
+		kind = "base"
+	elif roll < 0.8 and target.lab_alive:
+		kind = "lab"
+	elif target.alive_npc_count() > 0:
+		kind = "npc"
+	else:
+		kind = "base"
+	if not drone.has_bomb:
+		rigs[st.index].hud.flash_hint("无人机未挂载航弹，抵达但未造成伤害")
+		return
+	_apply_bomb(st, target, kind, null)
+	rigs[st.index].hud.flash_hint("自动无人机命中%s的%s" % [target.display_name, _kind_name(kind)])
+
+
+func on_remote_drone_contact(drone: Drone, facility: Dictionary) -> void:
+	var st: PlayerState = drone.state
+	var target: PlayerState = facility["player"]
+	var kind := String(facility["kind"])
+	Explosion.burst(self, drone.global_position + Vector3(0, -8, 0), Color(1.0, 0.6, 0.2), Visibility.layers_for_players([st.index, target.index]), 1.5)
+	if not drone.has_bomb:
+		rigs[st.index].hud.flash_hint("无人机未挂载航弹，接触%s但未造成伤害" % _kind_name(kind))
+		return
+	_apply_bomb(st, target, kind, facility.get("node", null))
+	rigs[st.index].hud.flash_hint("远控无人机命中%s的%s" % [target.display_name, _kind_name(kind)])
+
+
+func on_drone_lost_over_sea(drone: Drone) -> void:
+	Explosion.burst(self, drone.global_position + Vector3(0, -8, 0), drone.state.color, Visibility.PUBLIC_LAYER, 1.0)
+	rigs[drone.state.index].hud.flash_hint("无人机在海上失联")
+
+
+func _apply_bomb(attacker: PlayerState, target: PlayerState, kind: String, node: Node = null) -> void:
+	match kind:
+		"base":
+			target.take_damage(GameConst.DRONE_BOMB_DAMAGE)
+			if attacker != null:
+				attacker.damage_dealt += GameConst.DRONE_BOMB_DAMAGE
+			rigs[target.index].hud.flash_hit()
+			rigs[target.index].add_shake(0.45)
+			_spawn_damage_text(target.island.base_node.global_position, GameConst.DRONE_BOMB_DAMAGE, Color(1.0, 0.72, 0.3), Visibility.PUBLIC_LAYER)
+			rigs[target.index].hud.flash_hint("遭受无人机航弹 -%d" % GameConst.DRONE_BOMB_DAMAGE)
+		"lab":
+			target.destroy_lab()
+			if attacker != null:
+				attacker.damage_dealt += 60
+			rigs[target.index].hud.flash_hit()
+			rigs[target.index].add_shake(0.4)
+			_spawn_damage_text(target.island.base_node.global_position + Vector3(0, 2, 0), 60, Color(1.0, 0.72, 0.3), Visibility.PUBLIC_LAYER)
+			rigs[target.index].hud.flash_hint("研究所被无人机摧毁！")
+		"npc":
+			if attacker != null:
+				attacker.damage_dealt += 30
+			var npc: Node = node if node != null and is_instance_valid(node) else null
+			if npc == null:
+				for w in target.workers:
+					if is_instance_valid(w):
+						npc = w
+						break
+			if npc != null:
+				_destroy_npc(target, npc)
+
+
+func _destroy_npc(target: PlayerState, npc: Node) -> void:
+	target.remove_worker(npc)
+	if is_instance_valid(npc):
+		npc.die()
+	rigs[target.index].hud.flash_hint("NPC 被摧毁")
+	if target.alive_npc_count() == 0 and target.alive:
+		_spawn_npc(target.index, true)
+		rigs[target.index].hud.flash_hint("最后一个 NPC 被摧毁，矿场立刻补充一名")
+
+
+func _kind_name(kind: String) -> String:
+	match kind:
+		"base":
+			return "基地"
+		"lab":
+			return "研究所"
+		"npc":
+			return "NPC"
+	return kind
+
+
+func find_enemy_facility(player_index: int, world_pos: Vector3, radius: float) -> Dictionary:
+	var best: Dictionary = {}
+	var best_d := INF
+	for p in players:
+		if p.index == player_index or not p.alive or p.island == null:
+			continue
+		if p.island.base_node != null:
+			var d: float = _flat_dist(p.island.base_node.global_position, world_pos)
+			if d <= radius + 5.0 and d < best_d:
+				best_d = d
+				best = {"player": p, "kind": "base", "node": p.island.base_node}
+		if p.lab_alive and p.lab_node != null and is_instance_valid(p.lab_node):
+			var dl: float = _flat_dist(p.lab_node.global_position, world_pos)
+			if dl <= radius + 4.0 and dl < best_d:
+				best_d = dl
+				best = {"player": p, "kind": "lab", "node": p.lab_node}
+		for w in p.workers:
+			if not is_instance_valid(w):
+				continue
+			var dw: float = _flat_dist(w.global_position, world_pos)
+			if dw <= radius and dw < best_d:
+				best_d = dw
+				best = {"player": p, "kind": "npc", "node": w}
+	return best
+
+
+## 无人机在高度 10 飞行，碰撞判定使用水平面距离，避免垂直偏差导致永远无法接触地面单位。
+func _flat_dist(a: Vector3, b: Vector3) -> float:
+	return Vector2(a.x - b.x, a.z - b.z).length()
+
+
+# ---------------------------------------------------------------- 通用特效 / 胜负
+
+func spawn_explosion(pos: Vector3, color: Color) -> void:
+	Explosion.burst(self, pos, color, Visibility.PUBLIC_LAYER, 1.0)
+
+
+## 按玩家输入设备发送提示（键鼠玩家只看到键鼠提示，手柄玩家只看到手柄提示）。
+func _hint(index: int, kb_text: String, pad_text: String) -> void:
+	if index < 0 or index >= players.size():
+		return
+	var txt := kb_text if players[index].kind == "keyboard" else pad_text
+	rigs[index].hud.flash_hint(txt)
+
+
+## 世界空间飘字（伤害数字）
+func _spawn_damage_text(pos: Vector3, amount: int, color: Color, layers: int = Visibility.PUBLIC_LAYER) -> void:
+	var lbl := Label3D.new()
+	lbl.text = "-%d" % amount
+	lbl.font_size = 56
+	lbl.pixel_size = 0.02
+	lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	lbl.no_depth_test = true
+	lbl.modulate = color
+	lbl.outline_size = 8
+	lbl.layers = layers
+	add_child(lbl)
+	lbl.global_position = pos + Vector3(0.0, 2.6, 0.0)
+	var tween := create_tween()
+	tween.tween_property(lbl, "global_position", lbl.global_position + Vector3(0.0, 4.0, 0.0), 0.9)
+	tween.parallel().tween_property(lbl, "modulate:a", 0.0, 0.9)
+	tween.tween_callback(lbl.queue_free)
+
+
+func _on_player_eliminated(st: PlayerState) -> void:
+	st.eliminated_at = elapsed_time
+	elimination_order.append(st.index)
+	if st.drone != null and is_instance_valid(st.drone):
+		st.drone.take_down()
+	for w in st.workers:
+		if is_instance_valid(w):
+			w.die()
+	st.workers.clear()
+	if st.island:
+		st.island.darken()
+	rigs[st.index].hud.show_defeated()
+	rigs[st.index].hud.hide_radar()
+	rigs[st.index].hud.enter_spectator_mode()
+	for p in players:
+		if p.target_index == st.index:
+			p.target_index = -1
+			p.target_display = ""
+			p.emit_changed()
+	var alive: Array = []
+	for p in players:
+		if p.alive:
+			alive.append(p)
+	if alive.size() <= 1 and not finished:
+		finished = true
+		_show_settlement(alive[0] if alive.size() == 1 else null)
+	else:
+		# 仍有 ≥2 名玩家存活：缩小被淘汰玩家的显示区域（底部缩略条 + 游戏结束画面）
+		_apply_layout()
+
+
+func settlement_visible() -> bool:
+	return _settlement_root != null and is_instance_valid(_settlement_root)
+
+
+## 手柄 A 在结算画面激活当前聚焦按钮；返回是否成功激活。
+func _activate_settlement_focus() -> bool:
+	if not settlement_visible():
+		return false
+	var focus_owner: Control = get_viewport().gui_get_focus_owner()
+	if focus_owner is BaseButton:
+		(focus_owner as BaseButton).pressed.emit()
+		return true
+	return false
+
+
+func _show_settlement(winner: PlayerState) -> void:
+	_settlement_root = Control.new()
+	_settlement_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_settlement_root.mouse_filter = Control.MOUSE_FILTER_STOP
+	victory_layer.add_child(_settlement_root)
+
+	var bg := ColorRect.new()
+	bg.color = Color(0.01, 0.02, 0.04, 0.78)
+	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_settlement_root.add_child(bg)
+
+	var vb := VBoxContainer.new()
+	vb.anchor_left = 0.5
+	vb.anchor_top = 0.5
+	vb.anchor_right = 0.5
+	vb.anchor_bottom = 0.5
+	vb.offset_left = -660.0
+	vb.offset_top = -330.0
+	vb.offset_right = 660.0
+	vb.offset_bottom = 330.0
+	vb.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	vb.grow_vertical = Control.GROW_DIRECTION_BOTH
+	vb.alignment = BoxContainer.ALIGNMENT_CENTER
+	vb.add_theme_constant_override("separation", 14)
+	_settlement_root.add_child(vb)
+
+	var title := Label.new()
+	if winner:
+		title.text = "%s 胜利！" % winner.display_name
+		title.add_theme_color_override("font_color", winner.color)
+	else:
+		title.text = "同归于尽"
+	title.add_theme_font_size_override("font_size", 58)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	vb.add_child(title)
+
+	var sub := Label.new()
+	sub.text = "对局结算 · 时长 %d 秒" % int(round(elapsed_time))
+	sub.add_theme_font_size_override("font_size", 20)
+	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	vb.add_child(sub)
+
+	var stats_panel := PanelContainer.new()
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.05, 0.08, 0.13, 0.9)
+	sb.set_corner_radius_all(10)
+	sb.set_border_width_all(1)
+	sb.border_color = Color(1, 1, 1, 0.1)
+	stats_panel.add_theme_stylebox_override("panel", sb)
+	stats_panel.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	vb.add_child(stats_panel)
+	var margin := MarginContainer.new()
+	margin.add_theme_constant_override("margin_left", 26)
+	margin.add_theme_constant_override("margin_right", 26)
+	margin.add_theme_constant_override("margin_top", 18)
+	margin.add_theme_constant_override("margin_bottom", 18)
+	stats_panel.add_child(margin)
+	var stats_vb := VBoxContainer.new()
+	stats_vb.add_theme_constant_override("separation", 6)
+	margin.add_child(stats_vb)
+	for p in players:
+		var result := "胜利"
+		if not p.alive:
+			result = "淘汰"
+		elif winner == null or p != winner:
+			result = "失败"
+		var line := Label.new()
+		line.add_theme_font_size_override("font_size", 16)
+		line.add_theme_color_override("font_color", p.color)
+		line.text = "%s（%s）  %s   基地 %d/%d   木%d 铁%d 铜%d   研究%d  NPC%d  弩炮Lv%d  无人机%d  苍穹拦截%d  造成伤害%d" % [
+			p.display_name, p.island_name, result, p.base_hp, GameConst.BASE_HP,
+			p.get_resource("wood"), p.get_resource("iron"), p.get_resource("copper"),
+			p.research_done_count(), p.alive_npc_count(), p.ballista_level,
+			p.drones_launched, p.interceptors_fired, p.damage_dealt,
+		]
+		stats_vb.add_child(line)
+
+	var buttons := HBoxContainer.new()
+	buttons.alignment = BoxContainer.ALIGNMENT_CENTER
+	buttons.add_theme_constant_override("separation", 24)
+	vb.add_child(buttons)
+	var restart_btn := Button.new()
+	restart_btn.text = "再来一局"
+	restart_btn.custom_minimum_size = Vector2(240, 58)
+	restart_btn.add_theme_font_size_override("font_size", 24)
+	restart_btn.pressed.connect(_restart_match)
+	buttons.add_child(restart_btn)
+	var menu_btn := Button.new()
+	menu_btn.text = "返回主菜单"
+	menu_btn.custom_minimum_size = Vector2(240, 58)
+	menu_btn.add_theme_font_size_override("font_size", 24)
+	menu_btn.pressed.connect(_return_to_menu)
+	buttons.add_child(menu_btn)
+	restart_btn.grab_focus()
+
+	var hint := Label.new()
+	hint.text = "回车 / 手柄 A：激活当前按钮（默认「再来一局」）    ·    Esc / 手柄 B：返回主菜单"
+	hint.add_theme_font_size_override("font_size", 15)
+	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hint.add_theme_color_override("font_color", Color(0.72, 0.8, 0.88))
+	vb.add_child(hint)
+
+
+func _restart_match() -> void:
+	get_tree().paused = false
+	get_tree().change_scene_to_file("res://scenes/game.tscn")

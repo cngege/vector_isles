@@ -1,0 +1,837 @@
+extends SceneTree
+## 矢量群岛 · 二阶段 headless 冒烟测试（无渲染依赖）。
+## 覆盖：集结规则、资源/研究、随机岛屿与资源刷新、可见性规则、NPC 刷新与上限、
+## 弩炮研究门槛与减半伤害、无人机生产/航弹/自动飞控 70% 飞丢/远控雷达/命中、
+## 苍穹防卫拦截、低血量与受击反馈、分屏相机放大 1.5×、共享环境资源。
+## 运行：godot --headless --path <project> --script res://tests/smoke_test.gd
+
+const Session = preload("res://scripts/core/game_session.gd")
+
+var failures := 0
+
+
+func _init() -> void:
+	call_deferred("_run")
+
+
+func _check(cond: bool, msg: String) -> void:
+	if cond:
+		print("PASS  ", msg)
+	else:
+		failures += 1
+		print("FAIL  ", msg)
+
+
+func _run() -> void:
+	_test_join_roster()
+	_test_resources_and_research()
+	_test_island_and_resource_respawn()
+	_test_visibility_and_input_rules()
+	_test_shared_environment()
+	_test_autopilot_rule()
+	await _test_main_menu_settings()
+	await _test_game_integration()
+	await _test_elimination_layout()
+	await _test_phase4_nav()
+	await _test_four_player_hud()
+	if failures == 0:
+		print("SMOKE RESULT: PASS")
+	else:
+		print("SMOKE RESULT: FAIL (%d)" % failures)
+	quit()
+
+
+# ---------------------------------------------------------------- 集结
+
+func _test_join_roster() -> void:
+	print("-- join roster --")
+	var roster := JoinRoster.new()
+	_check(roster.player_count() == 0, "初始 0 名玩家")
+	_check(roster.can_start() == false, "0 人不能开战")
+	_check(roster.press("keyboard", -1) == "JOINED", "键鼠加入")
+	_check(roster.press("keyboard", -1) == "READY_ON", "键鼠切换准备")
+	_check(roster.all_ready() == false, "仅 1 人时 all_ready 为假")
+	_check(roster.press("gamepad", 0) == "JOINED", "手柄加入")
+	_check(roster.press("gamepad", 0) == "READY_ON", "手柄切换准备")
+	_check(roster.can_start() == true, "2 人全部准备可开战")
+	_check(roster.press("gamepad", 1) == "JOINED", "手柄2加入")
+	_check(roster.press("gamepad", 2) == "JOINED", "手柄3加入")
+	_check(roster.player_count() == 4, "最多 4 人")
+	_check(roster.press("gamepad", 3) == "FULL", "第 5 人被拒绝")
+	roster.close()
+	_check(roster.press("gamepad", 1) == "CLOSED", "开战后拒绝新玩家加入")
+
+
+# ---------------------------------------------------------------- 资源 / 研究
+
+func _test_resources_and_research() -> void:
+	print("-- resources & research --")
+	var st := PlayerState.new()
+	root.add_child(st)
+	_check(st.get_resource("wood") == int(GameConst.RESOURCES[0]["start"]), "初始木头正确")
+	_check(st.resource_line().find("木头") >= 0, "资源行包含木头")
+	_check(GameConst.RESOURCES.size() >= 3, "资源表数据驱动（≥3 种）")
+
+	_check(st.tech_state("ballista") == "available", "弩炮图纸初始可研究")
+	_check(st.tech_state("drone_bomb") == "locked", "无人机航弹初始被前置锁定")
+	_check(st.tech_state("sky_guard") == "available", "苍穹防卫初始可研究")
+
+	var msg := st.start_research("ballista")
+	_check(msg.find("开始研究") >= 0, "开始研究弩炮图纸（%s）" % msg)
+	_check(st.current_research == "ballista", "当前研究为弩炮图纸")
+	_check(st.get_resource("wood") == 15, "研究扣除木头（40→15）")
+	_check(st.start_research("drone_factory").find("已有研究") >= 0, "同一时间只能研究一项")
+	var completed := [""]
+	st.research_completed.connect(func(tech_id: String) -> void: completed[0] = tech_id)
+	for i in range(130):
+		st._process(0.1)
+	_check(st.tech_done("ballista"), "12 秒后弩炮图纸研究完成")
+	_check(completed[0] == "ballista", "研究完成信号发出")
+
+	# 研究所被摧毁 → 进行中的研究取消，倒计时后修复
+	st.add_resource("wood", 200)
+	st.add_resource("iron", 200)
+	st.add_resource("copper", 200)
+	_check(st.start_research("sky_guard").find("开始研究") >= 0, "开始研究苍穹防卫")
+	st.destroy_lab()
+	_check(st.lab_alive == false, "研究所被摧毁")
+	_check(st.current_research == "", "研究所被毁时研究取消")
+	_check(st.tech_state("sky_guard") == "available", "被毁后科技回到可研究状态")
+	for i in range(270):
+		st._process(0.1)
+	_check(st.lab_alive == true, "25 秒后研究所自动修复")
+	root.remove_child(st)
+	st.queue_free()
+
+
+# ---------------------------------------------------------------- 岛屿 / 刷新
+
+func _test_island_and_resource_respawn() -> void:
+	print("-- island & resource respawn --")
+	var st := PlayerState.new()
+	st.color = Color.BLUE
+	root.add_child(st)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 2026
+	var island := IslandBuilder.build(0, Vector3(10, 0, -20), 26.0, rng, st, Visibility.island_layer(0))
+	root.add_child(island)
+	_check(island.base_node != null, "岛屿有基地")
+	_check(island.lab_node != null, "岛屿有研究所")
+	_check(island.lumber_camp != null, "岛屿有林场")
+	_check(island.mine_camp != null, "岛屿有矿场")
+	_check(island.layer_mask == Visibility.island_layer(0), "岛屿使用独立渲染层")
+	var wood := 0
+	var iron := 0
+	var copper := 0
+	for node in island.resource_nodes:
+		if is_instance_valid(node):
+			match node.res_type:
+				GameConst.RES_WOOD:
+					wood += 1
+				GameConst.RES_IRON:
+					iron += 1
+				GameConst.RES_COPPER:
+					copper += 1
+	_check(wood >= 10, "树木数量 ≥ 10（%d）" % wood)
+	_check(iron >= 2 and iron <= 3, "铁矿数量随机 2-3（%d）" % iron)
+	_check(copper >= 2 and copper <= 3, "铜矿数量随机 2-3（%d）" % copper)
+
+	var tree: ResourceNode = null
+	for node in island.resource_nodes:
+		if is_instance_valid(node) and node.res_type == GameConst.RES_WOOD:
+			tree = node
+			break
+	_check(tree != null, "找到树木")
+	tree.amount = 10
+	tree.consume(10)
+	_check(tree.depleted, "资源采集耗尽后进入刷新状态")
+	_check(tree.consume(10) == 0, "刷新前无法继续采集")
+	tree._process(GameConst.RESOURCE_RESPAWN_TIME + 0.1)
+	_check(tree.depleted == false, "刷新时间到后资源复活")
+	_check(tree.amount == tree.max_amount, "复活后资源量恢复")
+	root.remove_child(island)
+	island.queue_free()
+	root.remove_child(st)
+	st.queue_free()
+
+
+# ---------------------------------------------------------------- 可见性 / 输入
+
+func _test_visibility_and_input_rules() -> void:
+	print("-- visibility & input --")
+	_check(Visibility.island_layer(0) == 2, "玩家 0 岛层为 2")
+	_check(Visibility.island_layer(1) == 4, "玩家 1 岛层为 4")
+	_check(Visibility.camera_mask(2) == 3, "相机可见公共层 + 本岛层")
+	_check(Visibility.layers_for_players([0, 1]) == 7, "双方可见 = 公共+0+1 层")
+	var holder := Node3D.new()
+	var mesh := MeshInstance3D.new()
+	holder.add_child(mesh)
+	var child := MeshInstance3D.new()
+	mesh.add_child(child)
+	Visibility.apply_layers(holder, Visibility.island_layer(2))
+	_check(mesh.layers == 8 and child.layers == 8, "Visibility 递归写入渲染层")
+	holder.free()
+
+	var gamepad_input := PlayerInputSource.new()
+	gamepad_input.setup("gamepad", 0)
+	_check(gamepad_input.is_gamepad(), "玩家输入源可区分手柄")
+	var keyboard_input := PlayerInputSource.new()
+	keyboard_input.setup("keyboard", -1)
+	_check(keyboard_input.is_gamepad() == false, "玩家输入源可区分键鼠")
+
+
+# ---------------------------------------------------------------- 共享环境资源
+
+func _test_shared_environment() -> void:
+	print("-- shared environment --")
+	var env_res: Environment = load("res://assets/env/environment.tres")
+	_check(env_res != null, "共享 Environment 资源可加载")
+	_check(env_res.sky != null, "Environment 引用共享 Sky")
+	for scene_path in ["res://scenes/main_menu.tscn", "res://scenes/join_screen.tscn", "res://scenes/game.tscn"]:
+		var packed: PackedScene = load(scene_path)
+		var scene: Node = packed.instantiate()
+		var world_env := scene.get_node_or_null("WorldEnvironment") as WorldEnvironment
+		_check(world_env != null and world_env.environment == env_res, "%s 使用共享环境资源（无复制漂移）" % scene_path)
+		var sea := scene.get_node_or_null("Sea") as MeshInstance3D
+		_check(sea != null and sea.mesh != null, "%s 含固定海面网格" % scene_path)
+		scene.free()
+
+
+# ---------------------------------------------------------------- 自动飞控概率
+
+func _test_autopilot_rule() -> void:
+	print("-- autopilot rule --")
+	_check(GameConst.AUTOPILOT_LOST_CHANCE == 0.7, "自动飞控飞丢概率 70%")
+	_check(GameConst.autopilot_is_lost(0.0) == true, "roll=0 判定飞丢")
+	_check(GameConst.autopilot_is_lost(0.69) == true, "roll=0.69 判定飞丢")
+	_check(GameConst.autopilot_is_lost(0.7) == false, "roll=0.7 判定未飞丢")
+	_check(GameConst.autopilot_is_lost(0.99) == false, "roll=0.99 判定未飞丢")
+	_check(GameConst.RADAR_GRID == 30, "雷达为 30×30")
+	_check(GameConst.BALLISTA_DAMAGE_PER_LEVEL == 30, "弩炮伤害已减半（30/级）")
+	# 三阶段数值
+	_check(GameConst.NPC_SPAWN_INTERVAL == 180.0, "NPC 每 3 分钟刷新一名")
+	_check(GameConst.GATHER_TIME < 1.0, "采集耗时缩短（%.1f 秒/趟）" % GameConst.GATHER_TIME)
+	_check(GameConst.SKY_GUARD_COOLDOWN == 15.0, "苍穹基础发射冷却 15 秒")
+	_check(GameConst.AA_MAX_AMMO == 4, "苍穹可装填多枚拦截弹（上限 4）")
+	_check(GameConst.INTERCEPTOR_COST.has("iron") and GameConst.INTERCEPTOR_COST.has("copper"), "拦截弹制造消耗物资")
+	_check(GameConst.BALLISTA_HIT_ANGLE_TOL > 0.0 and GameConst.BALLISTA_HIT_RANGE_TOL > 0.0, "弩炮瞄准有水平/仰角容差")
+
+
+# ---------------------------------------------------------------- 对局集成
+
+func _step_frames(n: int, time_scale: float = 1.0) -> void:
+	Engine.time_scale = time_scale
+	for i in range(n):
+		await process_frame
+	Engine.time_scale = 1.0
+
+
+func _test_game_integration() -> void:
+	print("-- game integration --")
+	Session.setup_debug(2)
+	var packed: PackedScene = load("res://scenes/game.tscn")
+	var game = packed.instantiate()
+	root.add_child(game)
+	await process_frame
+	await process_frame
+
+	_check(game.players.size() == 2, "对局生成 2 名玩家")
+	_check(game.islands.size() == 2, "对局生成 2 座岛屿")
+	_check(game.players[0].workers.size() == 2, "每位玩家初始 2 名 NPC")
+	_check(game.players[0].npc_spawn_timer > 0.0, "NPC 刷新倒计时运行中")
+	# NPC 视觉也遵守可见性归属规则（使用本岛渲染层）
+	var npc_mesh: MeshInstance3D = null
+	for child in game.players[0].workers[0].get_children():
+		if child is MeshInstance3D:
+			npc_mesh = child
+			break
+	_check(npc_mesh != null and npc_mesh.layers == Visibility.island_layer(0), "NPC 视觉使用本岛渲染层（Visibility 规则）")
+
+	# 画面放大 1.5×（相机距离相对一阶段缩小到 2/3）
+	var rig0: PlayerRig = game.rigs[0]
+	_check(is_equal_approx(rig0.base_offset.y, 28.0), "相机高度 28（一阶段 42 的 2/3 → 岛屿放大 1.5×）")
+	_check(rig0.cursor_node != null, "手柄玩家有圆形光标节点")
+	_check(rig0.input.is_gamepad() == false, "键鼠玩家输入源正确")
+	_check(rig0.hud.get_parent() is CanvasLayer, "HUD 位于玩家自己的分屏视口内")
+	var vp := (rig0.hud.get_parent() as CanvasLayer).get_parent()
+	_check(vp is SubViewport, "HUD 位于 SubViewport 内")
+	_check((vp as SubViewport).world_3d == game.get_world_3d(), "分屏共享同一 World3D")
+	_check(rig0.camera.cull_mask == Visibility.camera_mask(Visibility.island_layer(0)), "相机 cull_mask 只含公共层+本岛层")
+
+	# 四阶段：按键提示按输入设备区分
+	var rig1: PlayerRig = game.rigs[1]
+	_check(rig0.hud.key_name("confirm") == "回车" and rig0.hud.key_name("fire") == "F", "键鼠玩家按键提示为键鼠按键")
+	_check(rig1.hud.key_name("confirm") == "A" and rig1.hud.key_name("fire") == "X", "手柄玩家按键提示为手柄按键")
+	var kb_hint: String = rig0.hud._hint.text
+	var pad_hint: String = rig1.hud._hint.text
+	_check(kb_hint.find("手柄") < 0 and kb_hint.find("LB") < 0 and kb_hint.find("START") < 0 and kb_hint.find("BACK") < 0, "键鼠玩家 HUD 不显示手柄按键提示")
+	_check(pad_hint.find("WASD") < 0 and pad_hint.find("回车") < 0 and pad_hint.find("Tab") < 0 and pad_hint.find("Esc") < 0, "手柄玩家 HUD 不显示键鼠按键提示")
+	# 四阶段：岛屿导航网格 + NPC 寻路组件
+	_check(game.players[0].island.nav_region != null, "岛屿生成导航网格（NavigationRegion3D）")
+	var first_npc: Worker = game.players[0].workers[0]
+	_check(first_npc.nav_agent != null, "NPC 拥有 NavigationAgent3D 寻路组件")
+
+	# 远控无人机飞行时间：2 人局最远约 10-13 秒（需求约 10 秒抵近敌岛）
+	var p0_early: PlayerState = game.players[0]
+	var base_dist: float = p0_early.island.base_node.global_position.distance_to(game.players[1].island.base_node.global_position)
+	_check(GameConst.DRONE_SPEED >= 18.0, "无人机速度足以约 10 秒抵近（%.1f，距离 %.0f → %.1f 秒）" % [GameConst.DRONE_SPEED, base_dist, base_dist / GameConst.DRONE_SPEED])
+	_check(base_dist / GameConst.DRONE_SPEED <= 13.5, "2 人局无人机抵近时间 ≤ 13.5 秒")
+
+	# NPC 上限 6
+	var p0: PlayerState = game.players[0]
+	for i in range(10):
+		p0.npc_spawn_timer = 0.0
+		game._tick_npc_spawns()
+	_check(p0.workers.size() == GameConst.NPC_MAX, "NPC 上限 6（%d）" % p0.workers.size())
+	_check(GameConst.NPC_SPAWN_INTERVAL == 180.0, "NPC 每 3 分钟刷新一名")
+
+	# 最后一个 NPC 被摧毁后立刻从矿场刷新
+	var start_npcs: int = p0.alive_npc_count()
+	for i in range(start_npcs):
+		var victim: Node = null
+		for w in p0.workers:
+			if is_instance_valid(w):
+				victim = w
+				break
+		if victim == null:
+			break
+		game._destroy_npc(p0, victim)
+	_check(p0.alive_npc_count() >= 1, "最后一个 NPC 被摧毁后立刻补充一名（%d）" % p0.alive_npc_count())
+
+	# 场景内资源刷新
+	var tree: ResourceNode = null
+	for node in p0.island.resource_nodes:
+		if is_instance_valid(node) and node.res_type == GameConst.RES_WOOD:
+			tree = node
+			break
+	_check(tree != null, "找到玩家岛上的树木")
+	if tree != null:
+		tree.amount = 5
+		tree.consume(10)
+		_check(tree.depleted, "场景内资源耗尽")
+		tree._process(GameConst.RESOURCE_RESPAWN_TIME + 0.1)
+		_check(not tree.depleted and tree.amount == tree.max_amount, "场景内资源定时刷新")
+
+	# 弩炮需研究 + 伤害减半
+	var p1: PlayerState = game.players[1]
+	game.build_ballista(0)
+	_check(p0.ballista_level == 0, "未研究弩炮图纸时不能建造")
+	p0.research["ballista"] = "done"
+	p0._refresh_research_states()
+	p0.add_resource("wood", 200)
+	p0.add_resource("iron", 200)
+	p0.add_resource("copper", 200)
+	game.build_ballista(0)
+	_check(p0.ballista_level == 1, "研究后可建造弩炮")
+	_check(p0.ballista_damage() == 30, "弩炮伤害为 30（一阶段 60 的一半）")
+	var hp_before: int = p1.base_hp
+	var ballista_node: Node3D = p0.ballista_nodes[0] if p0.ballista_nodes.size() > 0 else null
+	game.open_aim_panel(0)
+	_check(rig0.hud.current_panel() == PlayerHUD.PANEL_AIM, "弩炮发射打开瞄准面板（不再单键智能瞄准）")
+	_check(rig0.hud._aim_preview != null, "瞄准面板包含弹道可视化画面")
+	var plot: Dictionary = rig0.hud.aim_plot_data()
+	_check(plot.has("range") and plot.has("dist") and plot.has("hit") and plot.has("apex"), "弹道预览数据完整（射程/目标距离/命中/弧高）")
+	_check(float(plot["range"]) > 0.0, "弹道预览给出理论射程")
+	_check(ballista_node != null, "记录弩炮设备节点")
+	game.fire_ballista_aimed(0)
+	_check(p0.cooldown > 0.0, "弩炮发射进入冷却")
+	var last_proj = game.projectiles[game.projectiles.size() - 1]
+	var origin_ok: bool = is_instance_valid(last_proj) and ballista_node != null and last_proj.global_position.distance_to(ballista_node.global_position) < 10.0
+	_check(origin_ok, "弩箭从弩炮设备位置发射（不是基地中心）")
+	await _step_frames(90, 12.0)
+	_check(p1.base_hp == hp_before - 30, "瞄准正确时弩箭命中造成 30 伤害（%d → %d）" % [hp_before, p1.base_hp])
+
+	# 错误方位瞄准 → 落空、不造成伤害
+	p0.cooldown = 0.0
+	p0.aim_bearing = fposmod(p0.aim_bearing + 90.0, 360.0)
+	var hp_miss: int = p1.base_hp
+	game.fire_ballista_aimed(0)
+	await _step_frames(90, 12.0)
+	_check(p1.base_hp == hp_miss, "水平方位偏差过大时弩箭落空（无伤害）")
+
+	# 无人机生产线 / 航弹 / 远控
+	p0.add_resource("wood", 500)
+	p0.add_resource("iron", 500)
+	p0.add_resource("copper", 500)
+	for tech in ["drone_factory", "drone_bomb", "drone_autopilot", "drone_remote"]:
+		p0.research[tech] = "done"
+	p0._refresh_research_states()
+	game.produce_drone(0)
+	_check(p0.drone_ready, "生产无人机主体")
+	game.mount_bomb(0)
+	_check(p0.drone_has_bomb, "挂载无人机航弹")
+	_check(p0.available_controllers().has("remote"), "远控飞控可用")
+	# 编程飞控为占位模块：可研究/可选中，但不可发射
+	p0.research["drone_programmable"] = "done"
+	p0._refresh_research_states()
+	_check(p0.available_controllers().has("programmable"), "编程飞控可研究并出现在模块列表")
+	_check(game.launch_drone(0, {"controller": "programmable"}) == null, "编程飞控占位模块不可发射")
+	_check(p0.drone_ready, "占位模块发射失败后无人机主体保留")
+	# 通过作战面板发射：面板应自动关闭，随后方向输入才可控制无人机
+	p0.drone_controller = "remote"
+	rig0.hud.open_panel(PlayerHUD.PANEL_OPS)
+	for i in range(4):
+		rig0.hud.nav(1)
+	game.on_panel_confirm(0)
+	var drone: Drone = p0.drone
+	_check(drone != null, "通过作战面板发射远控无人机成功")
+	_check(rig0.hud.is_panel_open() == false, "作战面板发射后自动关闭（方向键用于控制无人机）")
+	_check(drone != null, "远控无人机发射成功")
+	_check(p0.drone == drone, "玩家状态记录在飞无人机")
+	_check(rig0.hud.radar_active(), "远控玩家显示 30×30 雷达屏")
+	_check(drone.scan_grid().size() == 900, "雷达网格 900 格")
+	var cells0: Array = drone.scan_grid()
+	var count0 := 0
+	for c in cells0:
+		if int(c) > 0:
+			count0 += 1
+	drone.elapsed = 5.0
+	var cells1: Array = drone.scan_grid()
+	var count1 := 0
+	for c in cells1:
+		if int(c) > 0:
+			count1 += 1
+	_check(count1 >= count0 and count0 >= 1, "雷达扫描范围随时间扩大（%d → %d）" % [count0, count1])
+
+	var pos_before: Vector3 = drone.global_position
+	drone.steer(Vector2(1, 0))
+	for i in range(30):
+		drone.step(0.1)
+	_check(drone.global_position.distance_to(pos_before) > 1.0, "方向输入可改变无人机航向/位置")
+
+	# 抵近敌岛后雷达显示基地/研究所等设备像素
+	p1.lab_alive = true
+	p1.workers.clear()  # 排除 NPC 像素覆盖设备像素的随机干扰
+	drone.global_position = p1.island.global_position + Vector3(35, 10, 0)
+	drone.elapsed = 6.0
+	var cells_fac: Array = drone.scan_grid()
+	_check(cells_fac.has(100 + p1.index), "抵近后雷达显示敌方基地像素")
+	_check(cells_fac.has(200 + p1.index), "抵近后雷达显示敌方研究所像素")
+
+	# 远控命中（挂载航弹 → 伤害 120）
+	var hp_before2: int = p1.base_hp
+	drone.global_position = p1.island.base_node.global_position + Vector3(0, 10, 0)
+	drone.step(0.05)
+	await process_frame
+	_check(p1.base_hp == hp_before2 - GameConst.DRONE_BOMB_DAMAGE, "远控无人机命中基地造成 %d 伤害" % GameConst.DRONE_BOMB_DAMAGE)
+	_check(p0.drone == null, "命中后无人机任务结束")
+	_check(rig0.hud.radar_active() == false, "无人机结束后雷达屏关闭")
+
+	# 远控无人机手动引爆航弹
+	game.produce_drone(0)
+	game.mount_bomb(0)
+	var det_drone: Drone = game.launch_drone(0, {"controller": "remote", "has_bomb": true})
+	_check(det_drone != null, "发射可手动引爆的远控无人机")
+	det_drone.global_position = p1.island.base_node.global_position + Vector3(0, 10, 0)
+	var hp_det: int = p1.base_hp
+	game.detonate_remote_drone(0)
+	await process_frame
+	_check(p1.base_hp == hp_det - GameConst.DRONE_BOMB_DAMAGE, "手动引爆航弹命中基地造成伤害")
+	_check(p0.drone == null, "引爆后无人机任务结束")
+	# 未挂载航弹不能引爆
+	game.produce_drone(0)
+	var no_bomb_det: Drone = game.launch_drone(0, {"controller": "remote", "has_bomb": false})
+	var hp_det2: int = p1.base_hp
+	game.detonate_remote_drone(0)
+	_check(p1.base_hp == hp_det2, "未挂载航弹时引爆不造成伤害")
+	_check(is_instance_valid(no_bomb_det) and no_bomb_det.alive, "未挂载航弹时无人机不会因引爆而结束")
+	no_bomb_det.take_down()
+	await process_frame
+
+	# 未挂载航弹的无人机没有伤害
+	game.produce_drone(0)
+	var no_bomb_drone: Drone = game.launch_drone(0, {"controller": "remote", "has_bomb": false})
+	_check(no_bomb_drone != null, "可发射未挂载航弹的无人机")
+	var hp_no_bomb: int = p1.base_hp
+	no_bomb_drone.global_position = p1.island.base_node.global_position + Vector3(0, 10, 0)
+	no_bomb_drone.step(0.05)
+	await process_frame
+	_check(p1.base_hp == hp_no_bomb, "未挂载航弹的无人机不造成伤害")
+
+	# 无人机在高度 10 飞行，仍须能接触并摧毁地面 NPC
+	# 只保留一名 NPC，避免两个 NPC 距离过近时无人机接触目标不确定（测试抖动）
+	for w in p1.workers:
+		if is_instance_valid(w):
+			w.die()
+	p1.workers.clear()
+	game._spawn_npc(1, true)
+	var npc_a: Node = p1.workers[0]
+	game.produce_drone(0)
+	var npc_drone: Drone = game.launch_drone(0, {"controller": "remote", "has_bomb": true})
+	_check(npc_drone != null, "发射用于 NPC 接触测试的无人机")
+	npc_drone.global_position = npc_a.global_position + Vector3(0, 10, 0)
+	var facility: Dictionary = game.find_enemy_facility(0, npc_drone.global_position, GameConst.DRONE_CONTACT_DIST)
+	_check(not facility.is_empty() and String(facility.get("kind", "")) == "npc", "无人机在高度 10 仍可判定接触地面 NPC")
+	npc_drone.step(0.05)
+	await process_frame
+	_check(not is_instance_valid(npc_a) or not p1.workers.has(npc_a), "远控无人机接触并摧毁敌方 NPC")
+
+	# 自动飞控：70% 飞丢（roll 0.1）→ 无伤害
+	game.produce_drone(0)
+	game.mount_bomb(0)
+	var lost_drone: Drone = game.launch_drone(0, {"controller": "auto", "has_bomb": true, "lost_roll": 0.1})
+	_check(lost_drone != null and lost_drone.lost, "自动飞控 roll=0.1 判定飞丢")
+	var hp_before3: int = p1.base_hp
+	lost_drone.global_position = lost_drone.target_point
+	lost_drone.step(0.05)
+	await process_frame
+	_check(p1.base_hp == hp_before3, "飞丢的无人机不造成伤害")
+
+	# 自动飞控：未飞丢（roll 0.99）→ 命中随机目标（基地）
+	p1.lab_alive = false
+	p1.workers.clear()
+	game.produce_drone(0)
+	game.mount_bomb(0)
+	var hit_drone: Drone = game.launch_drone(0, {"controller": "auto", "has_bomb": true, "lost_roll": 0.99})
+	_check(hit_drone != null and not hit_drone.lost, "自动飞控 roll=0.99 未飞丢")
+	var hp_before4: int = p1.base_hp
+	hit_drone.global_position = hit_drone.target_point
+	hit_drone.step(0.05)
+	await process_frame
+	_check(p1.base_hp == hp_before4 - GameConst.DRONE_BOMB_DAMAGE, "未飞丢的自动无人机命中基地造成伤害")
+
+	# 苍穹防卫：默认 15 秒冷却、拦截弹需手动装填、可研究升级降低冷却
+	p1.research["sky_guard"] = "done"
+	p1._refresh_research_states()
+	_check(p1.aa_ammo == 0, "苍穹拦截弹默认 0（需要手动装填）")
+	_check(p1.aa_level() == 1, "苍穹初始等级 1")
+	_check(p1.aa_cooldown_max() == 15.0, "苍穹基础发射冷却 15 秒")
+	p1.add_resource("iron", 120)
+	p1.add_resource("copper", 80)
+	var iron_before: int = p1.get_resource("iron")
+	game.reload_interceptor(1)
+	_check(p1.aa_ammo == 1, "手动装填 1 枚拦截弹")
+	_check(p1.get_resource("iron") == iron_before - int(GameConst.INTERCEPTOR_COST["iron"]), "装填消耗铁")
+	for i in range(5):
+		game.reload_interceptor(1)
+	_check(p1.aa_ammo == GameConst.AA_MAX_AMMO, "可装填多枚拦截弹，上限 %d" % GameConst.AA_MAX_AMMO)
+	# 研究升级：每级冷却 -2 秒
+	p1.research["sky_guard_l2"] = "done"
+	p1.research["sky_guard_l3"] = "done"
+	p1._refresh_research_states()
+	_check(p1.aa_level() == 3, "苍穹可研究升级（Lv.3）")
+	_check(p1.aa_cooldown_max() == 11.0, "每升一级发射冷却降低 2 秒（15 → 11）")
+	p1.sky_guard_cooldown = 0.0
+	game.produce_drone(0)
+	game.mount_bomb(0)
+	var incoming: Drone = game.launch_drone(0, {"controller": "auto", "has_bomb": true, "lost_roll": 0.99})
+	incoming.global_position = p1.island.base_node.global_position + Vector3(40, 10, 0)
+	var hp_before5: int = p1.base_hp
+	game._check_sky_guard()
+	_check(p1.sky_guard_cooldown == 11.0, "苍穹发射按升级后的冷却计时（11 秒）")
+	_check(p1.aa_ammo == GameConst.AA_MAX_AMMO - 1, "发射消耗 1 枚拦截弹")
+	var missile_in_tree := false
+	for child in game.get_children():
+		if child is Interceptor and child.is_inside_tree():
+			missile_in_tree = true
+	_check(missile_in_tree, "拦截导弹先入场景树再朝向（无 look_at 报错）")
+	await _step_frames(90, 10.0)
+	var still_alive: bool = is_instance_valid(incoming) and incoming.alive
+	_check(still_alive == false, "抵达前被苍穹系统拦截")
+	_check(p1.base_hp == hp_before5, "被拦截的无人机未造成伤害")
+
+	# 苍穹防卫拦截抵近的弩炮弩箭（再次消耗弹药）
+	p1.sky_guard_cooldown = 0.0
+	var guard_hp: int = p1.base_hp
+	var ammo_before_proj: int = p1.aa_ammo
+	var incoming_proj := Projectile.new()
+	incoming_proj.attacker_index = 0
+	incoming_proj.defender_index = 1
+	incoming_proj.setup(p1.island.base_node.global_position + Vector3(30, 10, 0), p1.island.base_node.global_position + Vector3(0, 2, 0), Color.RED, Visibility.layers_for_players([0, 1]), func() -> void: pass)
+	incoming_proj.elapsed = 0.1
+	game.add_child(incoming_proj)
+	game.projectiles.append(incoming_proj)
+	game._check_sky_guard()
+	_check(p1.sky_guard_cooldown > 0.0, "苍穹系统对弩箭发射拦截弹")
+	_check(p1.aa_ammo == ammo_before_proj - 1, "拦截弩箭同样消耗拦截弹")
+	await _step_frames(40, 10.0)
+	_check(not is_instance_valid(incoming_proj), "抵近的弩箭被苍穹系统拦截")
+	_check(p1.base_hp == guard_hp, "被拦截的弩箭未造成伤害")
+
+	# 四阶段改良：屏幕震动 / 缩放范围 / 伤害飘字
+	rig0.add_shake(0.3)
+	_check(rig0._shake_time > 0.0, "受击屏幕震动已触发")
+	rig0.add_zoom(10.0)
+	_check(rig0.zoom <= 2.2, "镜头缩放上限放宽到 2.2（可看全岛）")
+	rig0.zoom = 1.0
+	game._spawn_damage_text(p0.island.base_node.global_position, 30, Color.WHITE)
+	var found_label := false
+	for child in game.get_children():
+		if child is Label3D:
+			found_label = true
+	_check(found_label, "命中生成世界空间伤害飘字")
+
+	# 低血量 / 受击反馈
+	p0.base_hp = int(GameConst.BASE_HP * 0.2)
+	_check(p0.is_low_hp(), "基地耐久低于 30% 触发低血量状态")
+	rig0.hud.flash_hit()
+	_check(rig0.hud._hit_time > 0.0, "受击闪屏已触发")
+	_check(rig0.hud._low_hp != null, "低血量红色闪烁边框节点存在")
+
+	# 暂停菜单：Esc 打开后必须能被 Esc 关闭（不被同一事件重开）
+	game.toggle_menu()
+	await process_frame
+	_check(game.menu_open, "Esc 打开暂停菜单")
+	var esc_down := InputEventKey.new()
+	esc_down.keycode = KEY_ESCAPE
+	esc_down.pressed = true
+	var esc_up := InputEventKey.new()
+	esc_up.keycode = KEY_ESCAPE
+	esc_up.pressed = false
+	Input.parse_input_event(esc_down)
+	Input.parse_input_event(esc_up)
+	await _step_frames(4, 1.0)
+	_check(game.menu_open == false, "Esc 可关闭暂停菜单（不会被同一事件重新打开）")
+	_check(paused == false, "关闭菜单后游戏恢复运行")
+
+	# 胜负判定 + 结算画面
+	p1.take_damage(99999)
+	await process_frame
+	_check(game.finished, "仅剩一名玩家时对局结束")
+	_check(game.settlement_visible(), "对局结束进入游戏结算画面")
+	_check(_find_label_contains(game._settlement_root, "对局结算"), "结算画面包含对局结算标题")
+	_check(_find_label_contains(game._settlement_root, "造成伤害"), "结算画面展示玩家统计")
+	# 结算画面：手柄 A 激活聚焦按钮（不能强制重开）
+	var probe_btn := Button.new()
+	probe_btn.text = "probe"
+	game._settlement_root.add_child(probe_btn)
+	probe_btn.grab_focus()
+	var hits := [0]
+	probe_btn.pressed.connect(func() -> void: hits[0] += 1)
+	var activated: bool = game._activate_settlement_focus()
+	_check(activated and hits[0] == 1, "手柄 A 可激活结算画面聚焦按钮")
+	var joy_a_end := InputEventJoypadButton.new()
+	joy_a_end.button_index = JOY_BUTTON_A
+	joy_a_end.pressed = true
+	hits[0] = 0
+	game._unhandled_input(joy_a_end)
+	_check(hits[0] == 1 and game.settlement_visible(), "结算画面手柄 A 点击按钮而不是强制重开")
+	probe_btn.queue_free()
+
+	paused = false
+	root.remove_child(game)
+	game.queue_free()
+	await process_frame
+
+
+func _find_label_contains(node: Node, needle: String) -> bool:
+	if node is Label and (node as Label).text.find(needle) >= 0:
+		return true
+	for child in node.get_children():
+		if _find_label_contains(child, needle):
+			return true
+	return false
+
+
+func _test_main_menu_settings() -> void:
+	print("-- main menu & settings --")
+	var settings_path := "user://settings.cfg"
+	var had_settings := FileAccess.file_exists(settings_path)
+	var backup: PackedByteArray = FileAccess.get_file_as_bytes(settings_path) if had_settings else PackedByteArray()
+	var scene: Node = load("res://scenes/main_menu.tscn").instantiate()
+	root.add_child(scene)
+	await process_frame
+	_check(scene.get_node_or_null("UI/Root/LeftPanel") != null, "主菜单采用左侧选项布局")
+	_check(scene.get_node_or_null("UI/Root/RightLogo") != null, "主菜单右侧 Logo 区域存在")
+	var start_btn = scene.get_node_or_null("UI/Root/LeftPanel/Margin/VBox/StartButton")
+	var settings_btn = scene.get_node_or_null("UI/Root/LeftPanel/Margin/VBox/SettingsButton")
+	var overlay: Control = scene.get_node_or_null("UI/Root/SettingsOverlay")
+	_check(start_btn != null and settings_btn != null, "主菜单含开始游戏/设置选项")
+	_check(overlay != null and overlay.visible == false, "设置页默认关闭")
+	scene._open_settings()
+	_check(overlay.visible, "点击设置打开设置页")
+	var slider: HSlider = scene.get_node("UI/Root/SettingsOverlay/CenterPanel/Margin/VBox/AudioRow/VolumeSlider")
+	slider.value = 55.0
+	_check(int(round(float(scene._settings["volume"]) * 100.0)) == 55, "音量设置可调整并记录")
+	scene._close_settings()
+	_check(overlay.visible == false, "设置页可关闭")
+	# 四阶段：手柄 A 激活菜单项（即使 InputMap 未映射 ui_accept 也能点击）
+	settings_btn.grab_focus()
+	var joy_a := InputEventJoypadButton.new()
+	joy_a.button_index = JOY_BUTTON_A
+	joy_a.pressed = true
+	scene._unhandled_input(joy_a)
+	_check(overlay.visible, "手柄 A 可点击「设置」菜单项")
+	var fullscreen: CheckButton = scene.get_node("UI/Root/SettingsOverlay/CenterPanel/Margin/VBox/VideoRow/FullscreenCheck")
+	fullscreen.grab_focus()
+	var before_toggle: bool = fullscreen.button_pressed
+	scene._activate_focus()
+	_check(fullscreen.button_pressed != before_toggle, "手柄 A 可切换设置页开关控件")
+	fullscreen.button_pressed = before_toggle
+	scene._close_settings()
+	# 暂停菜单同样支持手柄 A 点击
+	var pause := PauseMenu.new()
+	root.add_child(pause)
+	await process_frame
+	var resumed := [false]
+	pause.resume_requested.connect(func() -> void: resumed[0] = true)
+	pause._activate_focus()
+	_check(resumed[0], "手柄 A 可点击暂停菜单按钮")
+	root.remove_child(pause)
+	pause.queue_free()
+	scene.queue_free()
+	await process_frame
+	# 还原用户设置文件（测试不应污染真实配置）
+	if had_settings:
+		var f := FileAccess.open(settings_path, FileAccess.WRITE)
+		if f:
+			f.store_buffer(backup)
+			f.close()
+	else:
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(settings_path))
+
+
+func _test_elimination_layout() -> void:
+	print("-- elimination layout --")
+	Session.setup_debug(3)
+	var game = load("res://scenes/game.tscn").instantiate()
+	root.add_child(game)
+	await process_frame
+	await process_frame
+	_check(game.players.size() == 3, "3 人局用于验证淘汰后缩略显示")
+	game.players[2].take_damage(99999)
+	await _step_frames(6, 1.0)
+	_check(game.finished == false, "仍有 2 名玩家存活时对局继续")
+	var dead_cell: Control = game._player_cells[2]
+	var alive_cell: Control = game._player_cells[0]
+	_check(dead_cell.size.y > 0.0 and dead_cell.size.y < alive_cell.size.y, "被淘汰玩家显示区域缩小（%d < %d）" % [int(dead_cell.size.y), int(alive_cell.size.y)])
+	_check(game.rigs[2].hud._defeat.visible, "被淘汰玩家显示游戏结束画面")
+	root.remove_child(game)
+	game.queue_free()
+	await process_frame
+	Session.reset()
+
+
+# ---------------------------------------------------------------- 四阶段：导航与多 NPC
+
+func _test_phase4_nav() -> void:
+	print("-- phase4 nav & multi-npc --")
+	Session.setup_debug(2)
+	var game = load("res://scenes/game.tscn").instantiate()
+	root.add_child(game)
+	await process_frame
+	await process_frame
+	var p0: PlayerState = game.players[0]
+	var island: Island = p0.island
+	_check(island.nav_region != null, "岛屿含 NavigationRegion3D")
+	# 导航服务器能给出岛内路径（验证环形网格可用）
+	var from: Vector3 = p0.workers[0].global_position
+	var to: Vector3 = island.base_node.global_position + Vector3(0.0, 0.3, 18.0)
+	await _step_frames(8, 1.0)
+	var nav_map: RID = game.get_world_3d().navigation_map
+	NavigationServer3D.map_force_update(nav_map)
+	var path: PackedVector3Array = NavigationServer3D.map_get_path(nav_map, from, to, true)
+	_check(path.size() >= 2, "导航服务器返回岛内寻路路径（%d 个点）" % path.size())
+	# 补足 6 名 NPC 并让它们采集同一资源点
+	while p0.workers.size() < GameConst.NPC_MAX:
+		game._spawn_npc(0, true)
+	_check(p0.workers.size() == GameConst.NPC_MAX, "补足 6 名 NPC（用于验证多个模型显示）")
+	# 资源点必须位于导航网格环带内（不能落在中央基地空洞）
+	var min_res_r := 9999.0
+	for isle in [game.players[0].island, game.players[1].island]:
+		for r in isle.resource_nodes:
+			if is_instance_valid(r):
+				min_res_r = minf(min_res_r, Vector2(r.position.x, r.position.z).length())
+	_check(min_res_r >= 9.9, "资源点不落入中央导航空洞（最小半径 %.2f）" % min_res_r)
+	var node: ResourceNode = null
+	for r in island.resource_nodes:
+		if is_instance_valid(r) and r.is_harvestable():
+			node = r
+			break
+	_check(node != null, "找到可采集资源点")
+	for w in p0.workers:
+		if is_instance_valid(w):
+			w.assign(node)
+	var min_slot := 9999.0
+	for i in range(p0.workers.size()):
+		for j in range(i + 1, p0.workers.size()):
+			min_slot = minf(min_slot, p0.workers[i].slot_position().distance_to(p0.workers[j].slot_position()))
+	_check(min_slot > 1.0, "同一资源点周围 NPC 站位分散（最小槽位间距 %.2f）" % min_slot)
+	# 模拟 14 秒移动，验证互相排斥、不再重叠
+	for step in range(140):
+		for w in p0.workers:
+			if is_instance_valid(w):
+				w._process(0.1)
+	var min_pos := 9999.0
+	var valid_count := 0
+	for i in range(p0.workers.size()):
+		if not is_instance_valid(p0.workers[i]):
+			continue
+		valid_count += 1
+		for j in range(i + 1, p0.workers.size()):
+			if is_instance_valid(p0.workers[j]):
+				min_pos = minf(min_pos, p0.workers[i].global_position.distance_to(p0.workers[j].global_position))
+	_check(valid_count == GameConst.NPC_MAX, "6 名 NPC 均存活")
+	_check(min_pos > 0.5, "多个 NPC 不再重叠（最小间距 %.2f）" % min_pos)
+	# NPC 不得走进中央基地（最小半径限制 + 无路径时切向绕行）
+	var base_pos: Vector3 = island.base_node.global_position
+	var min_base_r := 9999.0
+	for step in range(80):
+		for w in p0.workers:
+			if is_instance_valid(w):
+				w._process(0.1)
+				var rel: Vector3 = w.global_position - base_pos
+				rel.y = 0.0
+				min_base_r = minf(min_base_r, rel.length())
+	_check(min_base_r >= 7.0, "NPC 不会走进中央基地（最小半径 %.2f）" % min_base_r)
+	root.remove_child(game)
+	game.queue_free()
+	await process_frame
+	Session.reset()
+
+
+# ---------------------------------------------------------------- 四阶段：4 人分屏紧凑 HUD
+
+func _test_four_player_hud() -> void:
+	print("-- four player compact hud --")
+	# headless 下默认窗口很小，强制为项目分辨率以验证真实 4 人分屏尺寸
+	root.size = Vector2i(1440, 810)
+	await process_frame
+	Session.setup_debug(4)
+	var game = load("res://scenes/game.tscn").instantiate()
+	root.add_child(game)
+	await process_frame
+	await process_frame
+	_check(game.players.size() == 4, "4 人局创建成功")
+	await _step_frames(4, 1.0)
+	var compact_count := 0
+	for i in range(4):
+		if game.rigs[i].hud._compact:
+			compact_count += 1
+	_check(compact_count == 4, "4 人分屏 HUD 全部进入紧凑模式（%d/4）" % compact_count)
+	var panels_ok := true
+	for i in range(4):
+		var hud = game.rigs[i].hud
+		hud.open_panel(PlayerHUD.PANEL_RESOURCES)
+		await process_frame
+		var vp: Vector2 = hud.get_viewport_rect().size
+		var rect: Rect2 = hud._panel.get_rect()
+		if rect.position.y < -0.5 or rect.end.y > vp.y + 0.5 or rect.position.x < -0.5 or rect.end.x > vp.x + 0.5:
+			panels_ok = false
+		hud.close_panel()
+	_check(panels_ok, "4 人分屏面板不超出视口")
+	# 4 人分屏下打开瞄准面板（含弹道预览），标题与预览必须可见
+	var p0: PlayerState = game.players[0]
+	p0.research["ballista"] = "done"
+	p0._refresh_research_states()
+	p0.add_resource("wood", 200)
+	p0.add_resource("iron", 200)
+	p0.add_resource("copper", 200)
+	game.build_ballista(0)
+	game.open_aim_panel(0)
+	await process_frame
+	await process_frame
+	var hud0 = game.rigs[0].hud
+	var vp0: Vector2 = hud0.get_viewport_rect().size
+	var vp_rect := Rect2(Vector2.ZERO, vp0)
+	var aim_rect: Rect2 = hud0._panel.get_rect()
+	_check(aim_rect.position.y >= -0.5 and aim_rect.end.y <= vp0.y + 0.5, "4 人分屏瞄准面板不超出视口")
+	_check(hud0._aim_preview != null and hud0._aim_preview.size.y >= 100.0, "4 人分屏弹道预览仍可见")
+	if hud0._panel_title:
+		_check(vp_rect.encloses(hud0._panel_title.get_global_rect()), "4 人分屏瞄准面板标题可见")
+	if hud0._aim_preview:
+		_check(vp_rect.encloses(hud0._aim_preview.get_global_rect()), "4 人分屏弹道预览位于视口内")
+	root.remove_child(game)
+	game.queue_free()
+	await process_frame
+	Session.reset()

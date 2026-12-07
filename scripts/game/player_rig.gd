@@ -1,0 +1,227 @@
+class_name PlayerRig
+extends Node
+## 每位玩家的相机、光标（手柄圆形光标）与输入路由。
+## 输入状态机：菜单 > 面板 > 无人机遥控 > 常规操作。
+
+var state: PlayerState = null
+var camera: Camera3D = null
+var hud: PlayerHUD = null
+var view_container: SubViewportContainer = null
+var game: Node = null
+var input: PlayerInputSource = null
+
+var focus := Vector3.ZERO
+var focus_center := Vector3.ZERO
+var focus_limit := 15.0
+var island_radius := 24.0
+var zoom := 1.0
+## 相对一阶段 (0, 42, 48) 缩小到 2/3 → 岛屿在画面中放大 1.5 倍
+var base_offset := Vector3(0.0, 28.0, 32.0)
+
+var cursor_pos := Vector3.ZERO
+var cursor_node: Node3D = null
+var _cursor_time := 0.0
+var _shake_time := 0.0
+var _shake_strength := 0.0
+
+
+func setup(p_state: PlayerState, p_camera: Camera3D, p_hud: PlayerHUD, p_container: SubViewportContainer, center: Vector3, p_island_radius: float, p_game: Node) -> void:
+	state = p_state
+	camera = p_camera
+	hud = p_hud
+	view_container = p_container
+	game = p_game
+	island_radius = p_island_radius
+	focus = Vector3(center.x, 0.0, center.z)
+	focus_center = focus
+	focus_limit = island_radius * 0.62
+	cursor_pos = Vector3(center.x, 0.25, center.z + 6.0)
+	input = PlayerInputSource.new()
+	input.setup(state.kind, state.joy_device)
+	_build_cursor()
+	_update_camera()
+
+
+func _build_cursor() -> void:
+	cursor_node = Node3D.new()
+	cursor_node.name = "PlayerCursor"
+	var ring := MeshInstance3D.new()
+	var torus := TorusMesh.new()
+	torus.inner_radius = 1.1
+	torus.outer_radius = 1.55
+	torus.rings = 28
+	torus.ring_segments = 8
+	ring.mesh = torus
+	ring.material_override = MeshKit.emissive(state.color, 1.4)
+	cursor_node.add_child(ring)
+	Visibility.apply_layers(cursor_node, Visibility.owner_layers(state.index))
+	game.island_root.add_child(cursor_node)
+	cursor_node.position = cursor_pos
+	cursor_node.visible = false
+
+
+func _process(delta: float) -> void:
+	if _shake_time > 0.0:
+		_shake_time = maxf(0.0, _shake_time - delta)
+	if state == null or game == null:
+		return
+	if game.finished:
+		_set_cursor_visible(false)
+		return
+	if not state.alive:
+		_set_cursor_visible(false)
+		return
+	if game.menu_open:
+		_set_cursor_visible(false)
+		return
+	if hud.is_panel_open():
+		_panel_input()
+		_set_cursor_visible(false)
+		return
+	var drone: Drone = game.get_remote_drone(state.index)
+	if drone != null:
+		if input.just("menu"):
+			game.toggle_menu()
+			return
+		if input.just("fire"):
+			game.detonate_remote_drone(state.index)
+			return
+		drone.steer(input.steer_vector())
+		_set_cursor_visible(false)
+		return
+	_pan(delta)
+	_zoom(delta)
+	_cursor(delta)
+	_actions()
+	_update_camera()
+
+
+func _panel_input() -> void:
+	var nav := input.nav_vector()
+	if hud.current_panel() == PlayerHUD.PANEL_AIM:
+		var side := input.nav_horizontal()
+		if nav.y != 0 or side != 0:
+			game.adjust_aim(state.index, float(side), float(-nav.y))
+		if input.just("confirm"):
+			game.on_panel_confirm(state.index)
+		if input.just("close"):
+			hud.close_panel()
+		if input.just("menu"):
+			hud.close_panel()
+			game.toggle_menu()
+		return
+	if nav.y != 0:
+		hud.nav(nav.y)
+	if input.just("confirm"):
+		game.on_panel_confirm(state.index)
+	if input.just("close"):
+		hud.close_panel()
+	if input.just("menu"):
+		hud.close_panel()
+		game.toggle_menu()
+
+
+func _actions() -> void:
+	if input.just("build"):
+		game.build_ballista(state.index)
+	if input.just("fire"):
+		game.open_aim_panel(state.index)
+	if input.just("cycle"):
+		game.cycle_target(state.index)
+	if input.just("panel_research"):
+		hud.toggle_panel(PlayerHUD.PANEL_RESEARCH)
+	if input.just("panel_ops"):
+		hud.toggle_panel(PlayerHUD.PANEL_OPS)
+	if input.just("panel_resources"):
+		hud.toggle_panel(PlayerHUD.PANEL_RESOURCES)
+	if input.just("menu"):
+		game.toggle_menu()
+	if input.just("gather"):
+		game.order_gather(state.index, cursor_pos)
+	if input.just("gather_wood"):
+		game.order_gather_nearest(state.index, GameConst.RES_WOOD)
+	if input.just("gather_iron"):
+		game.order_gather_nearest(state.index, GameConst.RES_IRON)
+	if input.just("gather_copper"):
+		game.order_gather_nearest(state.index, GameConst.RES_COPPER)
+
+
+func _pan(delta: float) -> void:
+	var v := input.pan_vector()
+	if v.length() < 0.01:
+		return
+	if v.length() > 1.0:
+		v = v.normalized()
+	focus += Vector3(v.x, 0.0, v.y) * (26.0 * zoom) * delta
+	focus.x = clampf(focus.x, focus_center.x - focus_limit, focus_center.x + focus_limit)
+	focus.z = clampf(focus.z, focus_center.z - focus_limit, focus_center.z + focus_limit)
+
+
+func _zoom(delta: float) -> void:
+	if input.is_gamepad():
+		add_zoom(input.zoom_delta(delta))
+
+
+func _cursor(delta: float) -> void:
+	if not input.is_gamepad():
+		return
+	_cursor_time += delta
+	var v := input.cursor_vector()
+	if v.length() > 0.01:
+		cursor_pos += Vector3(v.x, 0.0, v.y) * 24.0 * delta
+		var flat := Vector2(cursor_pos.x - focus_center.x, cursor_pos.z - focus_center.z)
+		var max_r := island_radius * 0.88
+		if flat.length() > max_r:
+			flat = flat.normalized() * max_r
+			cursor_pos = Vector3(focus_center.x + flat.x, 0.25, focus_center.z + flat.y)
+	cursor_pos.y = 0.25
+	if cursor_node:
+		cursor_node.position = cursor_pos
+		cursor_node.rotation.y = _cursor_time * 1.2
+		var s: float = 1.0 + 0.08 * sin(_cursor_time * 4.0)
+		cursor_node.scale = Vector3(s, 1.0, s)
+	_set_cursor_visible(true)
+
+
+func _set_cursor_visible(visible_now: bool) -> void:
+	if cursor_node:
+		cursor_node.visible = visible_now and input.is_gamepad()
+
+
+func add_zoom(dz: float) -> void:
+	# 上限放宽到 2.2：小视口下可缩放到看全整座岛（默认仍保持 1.0 的 1.5× 放大）
+	zoom = clampf(zoom + dz, 0.55, 2.2)
+
+
+## 受击/爆炸屏幕震动
+func add_shake(strength: float) -> void:
+	_shake_strength = maxf(_shake_strength, strength)
+	_shake_time = maxf(_shake_time, 0.32)
+
+
+func ground_at(local: Vector2) -> Vector3:
+	if camera == null:
+		return Vector3(INF, INF, INF)
+	var origin: Vector3 = camera.project_ray_origin(local)
+	var normal: Vector3 = camera.project_ray_normal(local)
+	if absf(normal.y) < 0.0001:
+		return Vector3(INF, INF, INF)
+	var t: float = -origin.y / normal.y
+	if t <= 0.0:
+		return Vector3(INF, INF, INF)
+	return origin + normal * t
+
+
+func _update_camera() -> void:
+	if camera == null:
+		return
+	# 分屏容器尚未入树（布局重建期间）时跳过，避免 look_at 报错
+	if not camera.is_inside_tree():
+		return
+	var shake := Vector3.ZERO
+	if _shake_time > 0.0:
+		var amp: float = _shake_strength * clampf(_shake_time / 0.32, 0.0, 1.0)
+		var t: float = Time.get_ticks_msec() * 0.001
+		shake = Vector3(sin(t * 71.0) * amp, sin(t * 93.0) * amp * 0.6, sin(t * 57.0) * amp)
+	camera.position = focus + base_offset * zoom + shake
+	camera.look_at(focus + Vector3(shake.x * 0.2, 0.0, 0.0), Vector3.UP)

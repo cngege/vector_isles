@@ -1,0 +1,131 @@
+[gd_scene load_steps=7 format=3]
+
+[ext_resource type="Script" path="res://scripts/ui/join_screen.gd" id="1_join"]
+[ext_resource type="Environment" path="res://assets/env/environment.tres" id="2_env"]
+[ext_resource type="PlaneMesh" path="res://assets/env/sea_mesh.tres" id="3_seamesh"]
+[ext_resource type="StandardMaterial3D" path="res://assets/env/sea_material.tres" id="4_seamat"]
+[ext_resource type="CylinderMesh" path="res://assets/env/deco_island_mesh.tres" id="5_isle"]
+[ext_resource type="StandardMaterial3D" path="res://assets/env/deco_island_material.tres" id="6_islemat"]
+
+[node name="JoinScreen" type="Node3D"]
+script = ExtResource("1_join")
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = ExtResource("2_env")
+
+[node name="Sun" type="DirectionalLight3D" parent="."]
+rotation_degrees = Vector3(-50, -35, 0)
+light_energy = 1.2
+shadow_enabled = true
+
+[node name="Sea" type="MeshInstance3D" parent="."]
+position = Vector3(0, -1.15, 0)
+mesh = ExtResource("3_seamesh")
+material_override = ExtResource("4_seamat")
+
+[node name="DecoIslandA" type="MeshInstance3D" parent="."]
+position = Vector3(-42, 0.2, -35)
+scale = Vector3(1.6, 1, 1.6)
+mesh = ExtResource("5_isle")
+material_override = ExtResource("6_islemat")
+
+[node name="DecoIslandB" type="MeshInstance3D" parent="."]
+position = Vector3(38, 0.2, -55)
+scale = Vector3(1.1, 1, 1.1)
+mesh = ExtResource("5_isle")
+material_override = ExtResource("6_islemat")
+
+[node name="Camera3D" type="Camera3D" parent="."]
+position = Vector3(0, 27, 63)
+rotation_degrees = Vector3(-23, 0, 0)
+fov = 55.0
+far = 600.0
+
+[node name="UI" type="CanvasLayer" parent="."]
+
+[node name="Root" type="Control" parent="UI"]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+
+[node name="VBox" type="VBoxContainer" parent="UI/Root"]
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -430.0
+offset_top = -300.0
+offset_right = 430.0
+offset_bottom = 300.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+theme_override_constants/separation = 8
+alignment = 1
+
+[node name="Title" type="Label" parent="UI/Root/VBox"]
+text = "集结你的队伍"
+horizontal_alignment = 1
+theme_override_font_sizes/font_size = 52
+theme_override_colors/font_color = Color(0.94902, 0.972549, 1, 1)
+theme_override_colors/font_shadow_color = Color(0, 0, 0, 0.5)
+theme_override_constants/shadow_offset_x = 2
+theme_override_constants/shadow_offset_y = 3
+
+[node name="SubTitle" type="Label" parent="UI/Root/VBox"]
+text = "键鼠：空格 / 回车 / 鼠标左键     手柄：A 键"
+horizontal_alignment = 1
+theme_override_font_sizes/font_size = 20
+theme_override_colors/font_color = Color(1, 0.886275, 0.560784, 1)
+
+[node name="Spacer" type="Control" parent="UI/Root/VBox"]
+custom_minimum_size = Vector2(0, 18)
+
+[node name="Slot1" type="Label" parent="UI/Root/VBox"]
+custom_minimum_size = Vector2(0, 42)
+text = "P1    ——  等待加入 ——"
+horizontal_alignment = 1
+theme_override_font_sizes/font_size = 24
+
+[node name="Slot2" type="Label" parent="UI/Root/VBox"]
+custom_minimum_size = Vector2(0, 42)
+text = "P2    ——  等待加入 ——"
+horizontal_alignment = 1
+theme_override_font_sizes/font_size = 24
+
+[node name="Slot3" type="Label" parent="UI/Root/VBox"]
+custom_minimum_size = Vector2(0, 42)
+text = "P3    ——  等待加入 ——"
+horizontal_alignment = 1
+theme_override_font_sizes/font_size = 24
+
+[node name="Slot4" type="Label" parent="UI/Root/VBox"]
+custom_minimum_size = Vector2(0, 42)
+text = "P4    ——  等待加入 ——"
+horizontal_alignment = 1
+theme_override_font_sizes/font_size = 24
+
+[node name="Status" type="Label" parent="UI/Root/VBox"]
+custom_minimum_size = Vector2(0, 36)
+text = "至少需要 2 名玩家才能开战（当前 0 名）"
+horizontal_alignment = 1
+theme_override_font_sizes/font_size = 24
+theme_override_colors/font_color = Color(1, 0.886275, 0.560784, 1)
+
+[node name="Info" type="Label" parent="UI/Root/VBox"]
+custom_minimum_size = Vector2(0, 28)
+text = "已连接手柄：0  ·  键鼠 1 席  ·  最多 4 人"
+horizontal_alignment = 1
+theme_override_font_sizes/font_size = 16
+theme_override_colors/font_color = Color(0.72, 0.82, 0.9, 0.9)
+
+[node name="Hint" type="Label" parent="UI/Root/VBox"]
+custom_minimum_size = Vector2(0, 30)
+text = "再按一次加入键 = 准备就绪 · Backspace / 手柄 B 退出 · 开战后无法加入新玩家"
+horizontal_alignment = 1
+theme_override_font_sizes/font_size = 15
+theme_override_colors/font_color = Color(0.68, 0.76, 0.84, 0.85)

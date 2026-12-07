@@ -1,0 +1,228 @@
+class_name GameConst
+extends RefCounted
+## 矢量群岛 · 二阶段全局常量：资源表、研究树、无人机/防卫数值、玩家配色。
+
+const MAX_PLAYERS := 4
+const MIN_PLAYERS := 2
+
+const PLAYER_COLORS: Array = [
+	Color(0.231373, 0.509804, 0.964706),
+	Color(0.937255, 0.266667, 0.266667),
+	Color(0.133333, 0.772549, 0.368627),
+	Color(0.917647, 0.701961, 0.031373),
+]
+const PLAYER_NAMES: Array = ["蓝方", "红方", "绿方", "黄方"]
+const ISLAND_NAMES: Array = ["青木岛", "赤岩岛", "雾隐岛", "金沙滩", "苍翠岛", "琥珀岛"]
+
+## 资源表：数据驱动，新增资源只需追加一行（资源点 res_type 即其下标）
+const RESOURCES: Array = [
+	{"id": "wood", "name": "木头", "color": Color(0.62, 0.45, 0.24), "start": 40},
+	{"id": "iron", "name": "铁", "color": Color(0.72, 0.76, 0.82), "start": 20},
+	{"id": "copper", "name": "铜", "color": Color(0.85, 0.55, 0.25), "start": 10},
+]
+
+const RES_WOOD := 0
+const RES_IRON := 1
+const RES_COPPER := 2
+
+## 基地与低血量反馈
+const BASE_HP := 600
+const LOW_HP_RATIO := 0.3
+
+## 采集 / NPC（三阶段：NPC 每 3 分钟刷新一名；采集速度略快）
+const WORKER_COUNT := 2
+const NPC_MAX := 6
+const NPC_SPAWN_INTERVAL := 180.0
+const GATHER_TIME := 0.8
+const TRIP_AMOUNT := 10
+const WORKER_SPEED := 5.0
+const TREE_AMOUNT := 30
+const ORE_AMOUNT := 40
+const RESOURCE_RESPAWN_TIME := 20.0
+
+## 弩炮（二阶段：伤害减半；需先研究；三阶段：手动调整水平/垂直瞄准）
+const BALLISTA_DAMAGE_PER_LEVEL := 30
+const BALLISTA_FIRE_COOLDOWN := 3.0
+const BALLISTA_MAX_LEVEL := 2
+const BALLISTA_COSTS: Array = [
+	{"wood": 25, "iron": 15, "copper": 10},
+	{"wood": 40, "iron": 25, "copper": 15},
+]
+const BALLISTA_SHOT_SPEED := 92.0
+const BALLISTA_GRAVITY := 30.0
+const BALLISTA_HIT_ANGLE_TOL := 6.0
+const BALLISTA_HIT_RANGE_TOL := 30.0
+const BALLISTA_ELEVATION_MIN := 15.0
+const BALLISTA_ELEVATION_MAX := 75.0
+const BALLISTA_AIM_STEP := 2.0
+
+## 研究树（顺序即面板顺序）
+const RESEARCH_TECHS: Array = [
+	{
+		"id": "ballista", "name": "弩炮图纸",
+		"desc": "解锁基地弩炮（远程抛射武器）",
+		"cost": {"wood": 25, "iron": 15, "copper": 10},
+		"time": 12.0, "requires": [], "placeholder": false,
+	},
+	{
+		"id": "drone_factory", "name": "无人机生产线发射塔",
+		"desc": "生产 + 发射二合一，解锁无人机主体生产",
+		"cost": {"wood": 40, "iron": 25, "copper": 15},
+		"time": 18.0, "requires": [], "placeholder": false,
+	},
+	{
+		"id": "drone_bomb", "name": "无人机航弹",
+		"desc": "可为无人机挂载航弹，命中后爆炸并造成伤害",
+		"cost": {"wood": 20, "iron": 25, "copper": 15},
+		"time": 12.0, "requires": ["drone_factory"], "placeholder": false,
+	},
+	{
+		"id": "drone_autopilot", "name": "无人机自动飞控",
+		"desc": "自动飞向敌岛随机目标；有 70% 概率飞丢",
+		"cost": {"wood": 25, "iron": 20, "copper": 30},
+		"time": 20.0, "requires": ["drone_factory"], "placeholder": false,
+	},
+	{
+		"id": "drone_programmable", "name": "无人机编程飞控",
+		"desc": "占位模块：编程输入界面将在后续阶段开放",
+		"cost": {"wood": 30, "iron": 30, "copper": 30},
+		"time": 20.0, "requires": ["drone_factory"], "placeholder": true,
+	},
+	{
+		"id": "drone_remote", "name": "无人机远控飞控",
+		"desc": "手动遥控无人机，显示 30×30 雷达扫描屏",
+		"cost": {"wood": 30, "iron": 30, "copper": 40},
+		"time": 22.0, "requires": ["drone_factory"], "placeholder": false,
+	},
+	{
+		"id": "sky_guard", "name": "“苍穹”防卫系统",
+		"desc": "自动发射导弹拦截抵近的敌方飞行器与攻击武器",
+		"cost": {"wood": 45, "iron": 55, "copper": 35},
+		"time": 25.0, "requires": [], "placeholder": false,
+	},
+	{
+		"id": "sky_guard_l2", "name": "“苍穹”升级 I",
+		"desc": "拦截弹冷却时间 -2 秒（15 → 13 秒）",
+		"cost": {"wood": 40, "iron": 50, "copper": 30},
+		"time": 20.0, "requires": ["sky_guard"], "placeholder": false,
+	},
+	{
+		"id": "sky_guard_l3", "name": "“苍穹”升级 II",
+		"desc": "拦截弹冷却时间 -2 秒（13 → 11 秒）",
+		"cost": {"wood": 50, "iron": 60, "copper": 40},
+		"time": 22.0, "requires": ["sky_guard_l2"], "placeholder": false,
+	},
+	{
+		"id": "sky_guard_l4", "name": "“苍穹”升级 III",
+		"desc": "拦截弹冷却时间 -2 秒（11 → 9 秒）",
+		"cost": {"wood": 60, "iron": 70, "copper": 50},
+		"time": 24.0, "requires": ["sky_guard_l3"], "placeholder": false,
+	},
+]
+
+## 研究所
+const LAB_HP := 150
+const LAB_RESPAWN_TIME := 25.0
+
+## 无人机
+const DRONE_BODY_COST := {"wood": 30, "iron": 20, "copper": 10}
+const DRONE_BOMB_COST := {"iron": 15, "copper": 10}
+const DRONE_SPEED := 20.0
+const DRONE_TURN_RATE := 2.4
+const DRONE_BOMB_DAMAGE := 120
+const DRONE_CONTACT_DIST := 9.0
+const DRONE_ALTITUDE := 10.0
+const DRONE_MAX_LIFETIME := 24.0
+const DRONE_DETONATE_RADIUS := 14.0
+const AUTOPILOT_LOST_CHANCE := 0.7
+const AUTOPILOT_LOST_OFFSET := 70.0
+
+## 远控雷达
+const RADAR_GRID := 30
+const RADAR_CELL_WORLD := 10.0
+const RADAR_SCAN_TIME := 5.0
+const RADAR_REVEAL_RADIUS := 3
+
+## “苍穹”防卫（三阶段：基础冷却 15 秒，可研究升级每级 -2 秒；拦截弹需手动装填）
+const SKY_GUARD_RADIUS := 85.0
+const SKY_GUARD_COOLDOWN := 15.0
+const AA_COOLDOWN_STEP := 2.0
+const AA_MAX_LEVEL := 4
+const AA_MAX_AMMO := 4
+const AA_MIN_COOLDOWN := 3.0
+const INTERCEPTOR_COST := {"iron": 10, "copper": 5}
+const INTERCEPTOR_SPEED := 60.0
+
+## 建筑位置（岛屿本地坐标）
+const LAB_OFFSET := Vector3(-9.5, 0.0, -7.5)
+const PAD_OFFSET := Vector3(9.5, 0.0, -7.5)
+const SKY_GUARD_OFFSET := Vector3(0.0, 0.0, -11.5)
+const BALLISTA_OFFSETS: Array = [Vector3(-7.0, 0.0, 6.5), Vector3(7.0, 0.0, 6.5)]
+
+static func resource_ids() -> Array:
+	var ids: Array = []
+	for r in RESOURCES:
+		ids.append(String(r["id"]))
+	return ids
+
+
+static func resource_name(res_index: int) -> String:
+	return String(RESOURCES[res_index]["name"])
+
+
+static func resource_name_by_id(id: String) -> String:
+	for r in RESOURCES:
+		if String(r["id"]) == id:
+			return String(r["name"])
+	return id
+
+
+static func resource_label(res_index: int) -> String:
+	return resource_name(res_index)
+
+
+static func resource_index(id: String) -> int:
+	for i in range(RESOURCES.size()):
+		if String(RESOURCES[i]["id"]) == id:
+			return i
+	return -1
+
+
+static func tech_def(id: String) -> Dictionary:
+	for t in RESEARCH_TECHS:
+		if String(t["id"]) == id:
+			return t
+	return {}
+
+
+static func tech_index(id: String) -> int:
+	for i in range(RESEARCH_TECHS.size()):
+		if String(RESEARCH_TECHS[i]["id"]) == id:
+			return i
+	return -1
+
+
+static func player_color(index: int) -> Color:
+	return PLAYER_COLORS[index % PLAYER_COLORS.size()]
+
+
+static func player_name(index: int) -> String:
+	return PLAYER_NAMES[index % PLAYER_NAMES.size()]
+
+
+## 自动飞控是否飞丢：roll ∈ [0,1)。返回 true = 飞丢。
+static func autopilot_is_lost(roll: float) -> bool:
+	return roll < AUTOPILOT_LOST_CHANCE
+
+
+## 弩炮抛物瞄准：给定水平距离时，可命中该距离所需的理论仰角（度）。
+static func ballista_elevation_for(distance: float) -> float:
+	var ratio: float = clampf(distance * BALLISTA_GRAVITY / (BALLISTA_SHOT_SPEED * BALLISTA_SHOT_SPEED), 0.0, 1.0)
+	return rad_to_deg(0.5 * asin(ratio))
+
+
+## 弩炮抛物瞄准：给定仰角时的理论射程。
+static func ballista_range_for(elevation_deg: float) -> float:
+	var e: float = deg_to_rad(elevation_deg)
+	return BALLISTA_SHOT_SPEED * BALLISTA_SHOT_SPEED * sin(2.0 * e) / BALLISTA_GRAVITY
+
