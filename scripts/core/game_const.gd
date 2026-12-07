@@ -44,7 +44,7 @@ const ORE_AMOUNT := 40
 const RESOURCE_RESPAWN_TIME := 20.0
 
 ## 弩炮（二阶段：伤害减半；三阶段：手动调整水平/垂直瞄准；五阶段：装填 10 秒 + 每箭消耗资源）
-const BALLISTA_DAMAGE_PER_LEVEL := 30
+const BALLISTA_DAMAGE_BY_LEVEL: Array = [5, 10]
 const BALLISTA_RELOAD_TIME := 10.0
 const BALLISTA_FIRE_COOLDOWN := BALLISTA_RELOAD_TIME
 const BALLISTA_BOLT_COST := {"wood": 10, "iron": 5, "copper": 1}

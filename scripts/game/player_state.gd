@@ -332,7 +332,8 @@ func next_ballista_cost() -> Dictionary:
 func ballista_damage() -> int:
 	if ballista_level <= 0:
 		return 0
-	return GameConst.BALLISTA_DAMAGE_PER_LEVEL * ballista_level
+	var idx := clampi(ballista_level - 1, 0, GameConst.BALLISTA_DAMAGE_BY_LEVEL.size() - 1)
+	return int(GameConst.BALLISTA_DAMAGE_BY_LEVEL[idx])
 
 
 # ---------------------------------------------------------------- 基地

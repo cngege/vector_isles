@@ -40,6 +40,7 @@ var _flash_time := 0.0
 var _hit_time := 0.0
 var _low_hp_time := 0.0
 var _compact := false
+var _spectator_mode := false
 
 const PANEL_RESOURCES := "resources"
 const PANEL_RESEARCH := "research"
@@ -63,7 +64,7 @@ class RadarView:
 			return
 		var ox: float = (size.x - s) * 0.5
 		var oy: float = (size.y - s) * 0.5
-		draw_rect(Rect2(Vector2(ox, oy), Vector2(s, s)), Color(0.07, 0.24, 0.5))
+		draw_rect(Rect2(Vector2(ox, oy), Vector2(s, s)), Color(0.168627, 0.160784, 0.231373))
 		var cell: float = s / float(grid)
 		for y in range(grid):
 			for x in range(grid):
@@ -74,15 +75,15 @@ class RadarView:
 				draw_rect(Rect2(Vector2(ox + x * cell, oy + y * cell), Vector2(cell + 0.5, cell + 0.5)), col)
 		for i in range(grid + 1):
 			var p: float = i * cell
-			draw_line(Vector2(ox + p, oy), Vector2(ox + p, oy + s), Color(1, 1, 1, 0.06))
-			draw_line(Vector2(ox, oy + p), Vector2(ox + s, oy + p), Color(1, 1, 1, 0.06))
+			draw_line(Vector2(ox + p, oy), Vector2(ox + p, oy + s), Color(0.62, 0.86, 0.75, 0.10))
+			draw_line(Vector2(ox, oy + p), Vector2(ox + s, oy + p), Color(0.62, 0.86, 0.75, 0.10))
 		# 瞄准镜式二维中心坐标轴（十字准线 + 中心圆 + 刻度）
 		var cx: float = ox + s * 0.5
 		var cy: float = oy + s * 0.5
-		var axis_col := Color(0.55, 0.95, 1.0, 0.45)
+		var axis_col := Color(0.62, 0.86, 0.75, 0.55)
 		draw_line(Vector2(cx, oy), Vector2(cx, oy + s), axis_col, 1.0)
 		draw_line(Vector2(ox, cy), Vector2(ox + s, cy), axis_col, 1.0)
-		draw_arc(Vector2(cx, cy), cell * 1.5, 0.0, TAU, 28, Color(0.75, 1.0, 1.0, 0.9), 1.5)
+		draw_arc(Vector2(cx, cy), cell * 1.5, 0.0, TAU, 28, Color(0.80, 0.95, 0.88, 0.95), 1.5)
 		draw_circle(Vector2(cx, cy), maxf(1.5, cell * 0.18), Color(0.9, 1.0, 1.0, 0.95))
 		for k in range(1, 7):
 			var tick: float = cell * float(k)
@@ -93,9 +94,9 @@ class RadarView:
 		# 旋转扫描线 + 扫描扇面
 		var ang: float = time * 1.8
 		var edge := Vector2(cx + cos(ang) * s * 0.5, cy + sin(ang) * s * 0.5)
-		draw_arc(Vector2(cx, cy), s * 0.5, ang - 0.38, ang, 18, Color(0.5, 1.0, 1.0, 0.14), 4.0)
-		draw_line(Vector2(cx, cy), edge, Color(0.6, 1.0, 1.0, 0.75), 1.5)
-		draw_rect(Rect2(Vector2(ox, oy), Vector2(s, s)), Color(0.5, 0.8, 1.0, 0.85), false, 2.0)
+		draw_arc(Vector2(cx, cy), s * 0.5, ang - 0.38, ang, 18, Color(0.62, 0.86, 0.75, 0.18), 4.0)
+		draw_line(Vector2(cx, cy), edge, Color(0.72, 0.96, 0.84, 0.8), 1.5)
+		draw_rect(Rect2(Vector2(ox, oy), Vector2(s, s)), Color(0.486275, 0.603922, 0.584314, 0.95), false, 2.0)
 
 	func _code_color(code: int) -> Color:
 		if code < 10:
@@ -120,14 +121,14 @@ class AimPreview:
 		var s: Vector2 = size
 		if s.x < 40.0 or s.y < 40.0:
 			return
-		draw_rect(Rect2(Vector2.ZERO, s), Color(0.02, 0.05, 0.09, 0.8))
+		draw_rect(Rect2(Vector2.ZERO, s), Color(0.168627, 0.160784, 0.231373, 0.92))
 		var font: Font = get_theme_default_font()
 		var top_h: float = maxf(64.0, s.y * 0.44)
 		var side_top: float = top_h + 6.0
 		var ground: float = s.y - 16.0
 		var side_plot_top: float = side_top + 8.0
 		# ---- 俯视图：水平方位偏差可视化 ----
-		draw_rect(Rect2(Vector2(0, 0), Vector2(s.x, top_h)), Color(0.015, 0.04, 0.07, 0.9))
+		draw_rect(Rect2(Vector2(0, 0), Vector2(s.x, top_h)), Color(0.12, 0.118, 0.17, 0.95))
 		if hud == null:
 			return
 		var plot: Dictionary = hud.aim_plot_data()
@@ -186,7 +187,7 @@ class AimPreview:
 		var tx: float = map_x.call(dist)
 		draw_dashed_line(Vector2(tx, side_plot_top), Vector2(tx, ground), Color(1.0, 0.62, 0.35, 0.95), 1.5, 5.0)
 		draw_circle(Vector2(tx, ground - 4.0), 4.0, Color(1.0, 0.62, 0.35))
-		var col: Color = Color(0.35, 1.0, 0.55) if hit else Color(0.4, 0.85, 1.0)
+		var col: Color = Color(0.62, 0.98, 0.78) if hit else Color(0.58, 0.82, 0.95)
 		var pts := PackedVector2Array()
 		for k in range(40):
 			var t: float = float(k) / 39.0
@@ -277,11 +278,13 @@ func _apply_compact() -> void:
 		_panel_title.add_theme_font_size_override("font_size", 17 if compact else 22)
 	if _panel_footer:
 		_panel_footer.add_theme_font_size_override("font_size", 10 if compact else 12)
+	_update_top_visibility()
 
 
 # ---------------------------------------------------------------- 构建
 
 func _build() -> void:
+	theme = load("res://assets/theme/ui_theme.tres")
 	_low_hp = LowHpBorder.new()
 	_low_hp.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_low_hp.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -319,7 +322,7 @@ func _build() -> void:
 
 func _build_top() -> void:
 	var top := PanelContainer.new()
-	top.add_theme_stylebox_override("panel", _panel_style(Color(0.04, 0.07, 0.11, 0.8)))
+	top.add_theme_stylebox_override("panel", _panel_style(Color(0.248524, 0.244588, 0.335179, 0.94)))
 	top.position = Vector2(12, 12)
 	top.custom_minimum_size = Vector2(392, 0)
 	top.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -363,7 +366,7 @@ func _build_top() -> void:
 	vb.add_child(_flash)
 	_hint = Label.new()
 	_hint.add_theme_font_size_override("font_size", 11)
-	_hint.add_theme_color_override("font_color", Color(0.72, 0.78, 0.85))
+	_hint.add_theme_color_override("font_color", Color(0.82, 0.92, 0.87, 0.95))
 	_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_hint.text = _hint_text()
 	vb.add_child(_hint)
@@ -371,7 +374,7 @@ func _build_top() -> void:
 
 func _build_panel() -> void:
 	_panel = PanelContainer.new()
-	_panel.add_theme_stylebox_override("panel", _panel_style(Color(0.03, 0.06, 0.1, 0.96)))
+	_panel.add_theme_stylebox_override("panel", _panel_style(Color(0.248524, 0.244588, 0.335179, 0.97)))
 	_panel.anchor_left = 0.5
 	_panel.anchor_top = 0.5
 	_panel.anchor_right = 0.5
@@ -408,7 +411,7 @@ func _build_radar() -> void:
 	_radar_panel.visible = false
 	add_child(_radar_panel)
 	var bg := PanelContainer.new()
-	bg.add_theme_stylebox_override("panel", _panel_style(Color(0.02, 0.05, 0.09, 0.95)))
+	bg.add_theme_stylebox_override("panel", _panel_style(Color(0.168627, 0.160784, 0.231373, 0.97)))
 	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_radar_panel.add_child(bg)
 	var margin := MarginContainer.new()
@@ -460,11 +463,20 @@ func open_panel(mode: String) -> void:
 	_rebuild_panel()
 	_panel.visible = true
 	_refresh_panel()
+	_update_top_visibility()
 
 
 func close_panel() -> void:
 	if _panel:
 		_panel.visible = false
+	_update_top_visibility()
+
+
+## 4 人分屏等紧凑视口里，瞄准面板会盖住顶部 HUD，打开瞄准时暂时隐藏顶栏。
+func _update_top_visibility() -> void:
+	if _top_panel:
+		var hide_for_aim: bool = _compact and _panel != null and _panel.visible and _panel_mode == PANEL_AIM
+		_top_panel.visible = not _spectator_mode and not hide_for_aim
 
 
 func nav(delta: int) -> void:
@@ -515,7 +527,7 @@ func _rebuild_panel() -> void:
 	_panel_footer = Label.new()
 	_panel_footer.add_theme_font_size_override("font_size", 12)
 	_panel_footer.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_panel_footer.add_theme_color_override("font_color", Color(0.7, 0.76, 0.84))
+	_panel_footer.add_theme_color_override("font_color", Color(0.80, 0.90, 0.85))
 	_panel_vbox.add_child(_panel_footer)
 
 
@@ -548,9 +560,9 @@ func _refresh_panel() -> void:
 		var prefix := "▶ " if i == _selected and selectable else "   "
 		(_panel_rows[i] as Label).text = prefix + _row_text(_panel_mode, i)
 		if i == _selected and selectable:
-			(_panel_rows[i] as Label).add_theme_color_override("font_color", Color(1.0, 0.88, 0.55))
+			(_panel_rows[i] as Label).add_theme_color_override("font_color", Color(1.0, 0.86, 0.56))
 		else:
-			(_panel_rows[i] as Label).add_theme_color_override("font_color", Color(0.92, 0.94, 0.97))
+			(_panel_rows[i] as Label).add_theme_color_override("font_color", Color(0.94, 0.96, 0.93))
 	if _panel_footer:
 		var kb := state.kind == "keyboard"
 		if _panel_mode == PANEL_RESEARCH:
@@ -649,6 +661,7 @@ func aim_plot_data() -> Dictionary:
 ## 按输入设备返回按键提示（键鼠玩家只看到键鼠，手柄玩家只看到手柄）。
 func key_name(action: String) -> String:
 	var kb := state != null and state.kind == "keyboard"
+	var nintendo := state != null and state.kind == "gamepad" and GamepadMap.is_nintendo(state.joy_device)
 	match action:
 		"confirm":
 			return "回车" if kb else "A"
@@ -661,15 +674,15 @@ func key_name(action: String) -> String:
 		"fire":
 			return "F" if kb else "X"
 		"menu":
-			return "Esc" if kb else "START"
+			return "Esc" if kb else ("+" if nintendo else "START")
 		"build":
 			return "Q" if kb else "RB 作战面板"
 		"panel_research":
-			return "R" if kb else "LB"
+			return "R" if kb else ("L" if nintendo else "LB")
 		"panel_ops":
-			return "T" if kb else "RB"
+			return "T" if kb else ("R" if nintendo else "RB")
 		"panel_resources":
-			return "Tab" if kb else "BACK"
+			return "Tab" if kb else ("-" if nintendo else "BACK")
 		"detonate":
 			return "F" if kb else "X"
 	return ""
@@ -879,6 +892,7 @@ func show_defeated() -> void:
 
 ## 观战模式：淘汰后视口被缩小，隐藏常规 HUD，只保留游戏结束提示。
 func enter_spectator_mode() -> void:
+	_spectator_mode = true
 	if _top_panel:
 		_top_panel.visible = false
 	if _hint:
@@ -894,9 +908,12 @@ func enter_spectator_mode() -> void:
 func _panel_style(color: Color) -> StyleBoxFlat:
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = color
-	sb.set_corner_radius_all(8)
-	sb.border_color = Color(1, 1, 1, 0.08)
-	sb.set_border_width_all(1)
+	sb.border_color = UIStyle.BORDER
+	sb.set_border_width_all(2)
+	sb.set_corner_radius_all(14)
+	sb.shadow_color = Color(0.10, 0.10, 0.14, 0.55)
+	sb.shadow_size = 5
+	sb.shadow_offset = Vector2(3.0, 4.0)
 	return sb
 
 

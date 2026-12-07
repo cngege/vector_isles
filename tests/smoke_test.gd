@@ -1,5 +1,5 @@
 extends SceneTree
-## 矢量群岛 · 二阶段 headless 冒烟测试（无渲染依赖）。
+## 矢量群岛 · 六阶段 headless 冒烟测试（无渲染依赖）。
 ## 覆盖：集结规则、资源/研究、随机岛屿与资源刷新、可见性规则、NPC 刷新与上限、
 ## 弩炮研究门槛与减半伤害、无人机生产/航弹/自动飞控 70% 飞丢/远控雷达/命中、
 ## 苍穹防卫拦截、低血量与受击反馈、分屏相机放大 1.5×、共享环境资源。
@@ -29,12 +29,15 @@ func _run() -> void:
 	_test_visibility_and_input_rules()
 	_test_shared_environment()
 	_test_autopilot_rule()
+	_test_gamepad_mapping()
 	await _test_main_menu_settings()
+	await _test_join_screen_back()
 	await _test_game_integration()
 	await _test_elimination_layout()
 	await _test_phase4_nav()
 	await _test_four_player_hud()
 	await _test_phase5_gathering()
+	await _test_game_over_gamepad_return()
 	if failures == 0:
 		print("SMOKE RESULT: PASS")
 	else:
@@ -218,7 +221,7 @@ func _test_autopilot_rule() -> void:
 	_check(GameConst.autopilot_is_lost(0.7) == false, "roll=0.7 判定未飞丢")
 	_check(GameConst.autopilot_is_lost(0.99) == false, "roll=0.99 判定未飞丢")
 	_check(GameConst.RADAR_GRID == 30, "雷达为 30×30")
-	_check(GameConst.BALLISTA_DAMAGE_PER_LEVEL == 30, "弩炮伤害已减半（30/级）")
+	_check(GameConst.BALLISTA_DAMAGE_BY_LEVEL == [5, 10], "弩炮伤害降为 5 / 10（Lv1/Lv2）")
 	# 三阶段数值
 	_check(GameConst.NPC_SPAWN_INTERVAL == 180.0, "NPC 每 3 分钟刷新一名")
 	_check(GameConst.GATHER_TIME > 1.0, "树木采集速度降低（%.1f 秒/趟）" % GameConst.GATHER_TIME)
@@ -267,6 +270,7 @@ func _test_game_integration() -> void:
 	_check(rig0.cursor_node != null, "手柄玩家有圆形光标节点")
 	_check(rig0.input.is_gamepad() == false, "键鼠玩家输入源正确")
 	_check(rig0.hud.get_parent() is CanvasLayer, "HUD 位于玩家自己的分屏视口内")
+	_check(rig0.hud.theme != null, "HUD 使用统一卡通 UI 主题")
 	var vp := (rig0.hud.get_parent() as CanvasLayer).get_parent()
 	_check(vp is SubViewport, "HUD 位于 SubViewport 内")
 	_check((vp as SubViewport).world_3d == game.get_world_3d(), "分屏共享同一 World3D")
@@ -337,7 +341,7 @@ func _test_game_integration() -> void:
 	p0.add_resource("copper", 200)
 	game.build_ballista(0)
 	_check(p0.ballista_level == 1, "研究后可建造弩炮")
-	_check(p0.ballista_damage() == 30, "弩炮伤害为 30（一阶段 60 的一半）")
+	_check(p0.ballista_damage() == 5, "弩炮 Lv1 伤害为 5")
 	var hp_before: int = p1.base_hp
 	var ballista_node: Node3D = p0.ballista_nodes[0] if p0.ballista_nodes.size() > 0 else null
 	game.open_aim_panel(0)
@@ -370,7 +374,7 @@ func _test_game_integration() -> void:
 	var origin_ok: bool = is_instance_valid(last_proj) and ballista_node != null and last_proj.global_position.distance_to(ballista_node.global_position) < 10.0
 	_check(origin_ok, "弩箭从弩炮设备位置发射（不是基地中心）")
 	await _step_frames(90, 12.0)
-	_check(p1.base_hp == hp_before - 30, "瞄准正确时弩箭命中造成 30 伤害（%d → %d）" % [hp_before, p1.base_hp])
+	_check(p1.base_hp == hp_before - 5, "瞄准正确时弩箭命中造成 5 伤害（%d → %d）" % [hp_before, p1.base_hp])
 	_check(rig1.vibration_count > 0, "手柄玩家受击时手柄震动")
 	_check(rig0.vibration_count == 0, "键鼠玩家受击不触发手柄震动")
 
@@ -383,6 +387,9 @@ func _test_game_integration() -> void:
 	_check(p0.cooldown >= 9.9, "落空射击同样进入装填")
 	await _step_frames(90, 12.0)
 	_check(p1.base_hp == hp_miss, "水平方位偏差过大时弩箭落空（无伤害）")
+	p0.ballista_level = 2
+	_check(p0.ballista_damage() == 10, "弩炮 Lv2 伤害为 10")
+	p0.ballista_level = 1
 
 	# 无人机生产线 / 航弹 / 远控
 	p0.add_resource("wood", 500)
@@ -658,6 +665,39 @@ func _find_label_contains(node: Node, needle: String) -> bool:
 	return false
 
 
+func _test_gamepad_mapping() -> void:
+	print("-- gamepad mapping --")
+	# 标准 XInput：A=南(0)、B=东(1)、X=西(2)、Y=北(3)
+	_check(GamepadMap.button(0, "a", false) == JOY_BUTTON_A, "标准手柄 A → JOY_BUTTON_A")
+	_check(GamepadMap.button(0, "b", false) == JOY_BUTTON_B, "标准手柄 B → JOY_BUTTON_B")
+	_check(GamepadMap.button(0, "x", false) == JOY_BUTTON_X, "标准手柄 X → JOY_BUTTON_X")
+	_check(GamepadMap.button(0, "y", false) == JOY_BUTTON_Y, "标准手柄 Y → JOY_BUTTON_Y")
+	# Switch Pro（SDL 按物理位置）：物理 A=按钮1、B=按钮0、X=按钮3、Y=按钮2
+	_check(GamepadMap.button(0, "a", true) == JOY_BUTTON_B, "Switch Pro 物理 A → JOY_BUTTON_B（AB 交换）")
+	_check(GamepadMap.button(0, "b", true) == JOY_BUTTON_A, "Switch Pro 物理 B → JOY_BUTTON_A（AB 交换）")
+	_check(GamepadMap.button(0, "x", true) == JOY_BUTTON_Y, "Switch Pro 物理 X → JOY_BUTTON_Y（XY 交换）")
+	_check(GamepadMap.button(0, "y", true) == JOY_BUTTON_X, "Switch Pro 物理 Y → JOY_BUTTON_X（XY 交换）")
+	_check(GamepadMap.logical_of(0, JOY_BUTTON_B, true) == "a", "Switch Pro 原始按钮1 识别为逻辑 A")
+	_check(GamepadMap.logical_of(0, JOY_BUTTON_A, true) == "b", "Switch Pro 原始按钮0 识别为逻辑 B")
+	_check(GamepadMap.logical_of(0, JOY_BUTTON_X, false) == "x", "标准手柄原始按钮2 识别为逻辑 X")
+	_check(GamepadMap.logical_of(0, JOY_BUTTON_START, false) == "start", "START 识别为开始键")
+
+
+func _test_join_screen_back() -> void:
+	print("-- join screen back --")
+	var scene: Node = load("res://scenes/join_screen.tscn").instantiate()
+	root.add_child(scene)
+	await process_frame
+	var back = scene.get_node_or_null("UI/Root/VBox/BackButton")
+	_check(back != null, "集结页有「返回主菜单」按钮")
+	_check(scene.get_node_or_null("UI/Root/Card") != null, "集结页使用圆角卡片布局")
+	_check(scene.has_method("_return_to_menu"), "集结页实现返回主菜单处理")
+	var hint: Label = scene.get_node_or_null("UI/Root/VBox/Hint")
+	_check(hint != null and hint.text.find("返回主菜单") >= 0, "集结页提示包含返回主菜单")
+	scene.queue_free()
+	await process_frame
+
+
 func _test_main_menu_settings() -> void:
 	print("-- main menu & settings --")
 	var settings_path := "user://settings.cfg"
@@ -666,8 +706,14 @@ func _test_main_menu_settings() -> void:
 	var scene: Node = load("res://scenes/main_menu.tscn").instantiate()
 	root.add_child(scene)
 	await process_frame
+	scene._input_ready_at = 0  # 测试直接调用输入处理，跳过返回主菜单的输入缓冲
 	_check(scene.get_node_or_null("UI/Root/LeftPanel") != null, "主菜单采用左侧选项布局")
 	_check(scene.get_node_or_null("UI/Root/RightLogo") != null, "主菜单右侧 Logo 区域存在")
+	_check(scene.get_node_or_null("UI/Root/Backdrop") != null, "主菜单使用卡通星光背景")
+	var credits_label: Label = scene.get_node_or_null("UI/Root/Credits")
+	_check(credits_label != null and credits_label.text.find("鸣谢") >= 0, "主菜单包含鸣谢名单")
+	var ui_theme: Theme = load("res://assets/theme/ui_theme.tres")
+	_check(ui_theme != null and ui_theme.default_font != null, "项目使用内置卡通字体主题")
 	var start_btn = scene.get_node_or_null("UI/Root/LeftPanel/Margin/VBox/StartButton")
 	var settings_btn = scene.get_node_or_null("UI/Root/LeftPanel/Margin/VBox/SettingsButton")
 	var overlay: Control = scene.get_node_or_null("UI/Root/SettingsOverlay")
@@ -927,3 +973,50 @@ func _test_phase5_gathering() -> void:
 	game.queue_free()
 	await process_frame
 	Session.reset()
+
+
+## 六阶段回归：真实手柄事件从结算画面返回主菜单（覆盖崩溃修复路径）。
+func _test_game_over_gamepad_return() -> void:
+	print("-- game over gamepad return --")
+	Session.setup_debug(2)
+	var game = load("res://scenes/game.tscn").instantiate()
+	root.add_child(game)
+	current_scene = game
+	await process_frame
+	await process_frame
+	game.players[1].take_damage(99999)
+	await _step_frames(20, 1.0)
+	_check(game.finished and game.settlement_visible(), "对局结束并显示结算画面")
+	var menu_btn := _find_button_text(game._settlement_root, "返回主菜单")
+	_check(menu_btn != null, "结算画面有返回主菜单按钮")
+	if menu_btn != null:
+		menu_btn.grab_focus()
+	var down := InputEventJoypadButton.new()
+	down.button_index = JOY_BUTTON_B
+	down.pressed = true
+	var up := InputEventJoypadButton.new()
+	up.button_index = JOY_BUTTON_B
+	up.pressed = false
+	Input.parse_input_event(down)
+	Input.parse_input_event(up)
+	await _step_frames(20, 1.0)
+	await create_timer(0.2).timeout
+	_check(current_scene != null and current_scene.name == "MainMenu", "手柄 B 从结算返回主菜单且不崩溃")
+	_check(Session.players.is_empty(), "返回主菜单后玩家名单已清空")
+	var menu_scene := current_scene
+	if menu_scene != null and menu_scene.name == "MainMenu":
+		root.remove_child(menu_scene)
+		menu_scene.queue_free()
+		current_scene = null
+	await process_frame
+	Session.reset()
+
+
+func _find_button_text(node: Node, needle: String) -> Button:
+	if node is Button and (node as Button).text.find(needle) >= 0:
+		return node as Button
+	for child in node.get_children():
+		var found := _find_button_text(child, needle)
+		if found != null:
+			return found
+	return null

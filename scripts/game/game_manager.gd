@@ -22,6 +22,7 @@ var _settlement_root: Control = null
 var _layout_root: Control = null
 var _player_cells: Array = []
 var elimination_order: Array = []
+var _changing_scene := false
 
 
 func _ready() -> void:
@@ -210,15 +211,17 @@ func _unhandled_input(event: InputEvent) -> void:
 				else:
 					_return_to_menu()
 		elif event is InputEventJoypadButton and event.pressed:
-			if event.button_index == JOY_BUTTON_A:
+			var logical := GamepadMap.logical_of(event.device, event.button_index)
+			if logical == "a":
 				# 结算画面：优先点击当前聚焦按钮（手柄无法依赖 ui_accept 时也能返回主菜单）
+				get_viewport().set_input_as_handled()
 				if not _activate_settlement_focus():
 					if settlement_visible():
 						_restart_match()
 					else:
 						_return_to_menu()
+			elif logical == "b" or logical == "start":
 				get_viewport().set_input_as_handled()
-			elif event.button_index == JOY_BUTTON_B or event.button_index == JOY_BUTTON_START:
 				_return_to_menu()
 		return
 	if menu_open:
@@ -295,9 +298,17 @@ func close_menu() -> void:
 
 
 func _return_to_menu() -> void:
+	if _changing_scene:
+		return
+	_changing_scene = true
 	get_tree().paused = false
 	Session.reset()
-	get_tree().change_scene_to_file("res://scenes/main_menu.tscn")
+	# 延迟一帧切场景，避免在手柄事件分发/信号回调中途释放当前场景导致崩溃
+	call_deferred("_change_scene", "res://scenes/main_menu.tscn")
+
+
+func _change_scene(path: String) -> void:
+	get_tree().change_scene_to_file(path)
 
 
 # ---------------------------------------------------------------- 每帧调度
@@ -1139,15 +1150,30 @@ func _activate_settlement_focus() -> bool:
 
 func _show_settlement(winner: PlayerState) -> void:
 	_settlement_root = Control.new()
+	_settlement_root.theme = load("res://assets/theme/ui_theme.tres")
 	_settlement_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_settlement_root.mouse_filter = Control.MOUSE_FILTER_STOP
 	victory_layer.add_child(_settlement_root)
 
 	var bg := ColorRect.new()
-	bg.color = Color(0.01, 0.02, 0.04, 0.78)
+	bg.color = Color(0.09, 0.09, 0.13, 0.78)
 	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_settlement_root.add_child(bg)
+
+	var card := PanelContainer.new()
+	card.add_theme_stylebox_override("panel", UIStyle.panel_style())
+	card.anchor_left = 0.5
+	card.anchor_top = 0.5
+	card.anchor_right = 0.5
+	card.anchor_bottom = 0.5
+	card.offset_left = -700.0
+	card.offset_top = -360.0
+	card.offset_right = 700.0
+	card.offset_bottom = 360.0
+	card.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	card.grow_vertical = Control.GROW_DIRECTION_BOTH
+	_settlement_root.add_child(card)
 
 	var vb := VBoxContainer.new()
 	vb.anchor_left = 0.5
@@ -1170,23 +1196,21 @@ func _show_settlement(winner: PlayerState) -> void:
 		title.add_theme_color_override("font_color", winner.color)
 	else:
 		title.text = "同归于尽"
-	title.add_theme_font_size_override("font_size", 58)
+	title.add_theme_font_size_override("font_size", 62)
+	title.add_theme_color_override("font_outline_color", Color(0.20, 0.23, 0.28))
+	title.add_theme_constant_override("outline_size", 8)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	vb.add_child(title)
 
 	var sub := Label.new()
 	sub.text = "对局结算 · 时长 %d 秒" % int(round(elapsed_time))
-	sub.add_theme_font_size_override("font_size", 20)
+	sub.add_theme_font_size_override("font_size", 22)
+	sub.add_theme_color_override("font_color", UIStyle.MINT)
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	vb.add_child(sub)
 
 	var stats_panel := PanelContainer.new()
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.05, 0.08, 0.13, 0.9)
-	sb.set_corner_radius_all(10)
-	sb.set_border_width_all(1)
-	sb.border_color = Color(1, 1, 1, 0.1)
-	stats_panel.add_theme_stylebox_override("panel", sb)
+	stats_panel.add_theme_stylebox_override("panel", UIStyle.flat_panel(UIStyle.PANEL_DARK, 0.92))
 	stats_panel.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	vb.add_child(stats_panel)
 	var margin := MarginContainer.new()
@@ -1205,8 +1229,8 @@ func _show_settlement(winner: PlayerState) -> void:
 		elif winner == null or p != winner:
 			result = "失败"
 		var line := Label.new()
-		line.add_theme_font_size_override("font_size", 16)
-		line.add_theme_color_override("font_color", p.color)
+		line.add_theme_font_size_override("font_size", 17)
+		line.add_theme_color_override("font_color", p.color.lightened(0.25))
 		line.text = "%s（%s）  %s   基地 %d/%d   木%d 铁%d 铜%d   研究%d  NPC%d  弩炮Lv%d  无人机%d  苍穹拦截%d  造成伤害%d" % [
 			p.display_name, p.island_name, result, p.base_hp, GameConst.BASE_HP,
 			p.get_resource("wood"), p.get_resource("iron"), p.get_resource("copper"),
@@ -1235,12 +1259,22 @@ func _show_settlement(winner: PlayerState) -> void:
 
 	var hint := Label.new()
 	hint.text = "回车 / 手柄 A：激活当前按钮（默认「再来一局」）    ·    Esc / 手柄 B：返回主菜单"
-	hint.add_theme_font_size_override("font_size", 15)
+	hint.add_theme_font_size_override("font_size", 16)
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	hint.add_theme_color_override("font_color", Color(0.72, 0.8, 0.88))
+	hint.add_theme_color_override("font_color", UIStyle.TEXT_DIM)
 	vb.add_child(hint)
+
+	var credits := Label.new()
+	credits.text = "鸣谢：UI 风格参考 ModuleCode / GodotGameUI · 字体 ZCOOL KuaiLe（SIL OFL）· Godot Engine"
+	credits.add_theme_font_size_override("font_size", 13)
+	credits.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	credits.add_theme_color_override("font_color", Color(0.70, 0.80, 0.75, 0.85))
+	vb.add_child(credits)
 
 
 func _restart_match() -> void:
+	if _changing_scene:
+		return
+	_changing_scene = true
 	get_tree().paused = false
-	get_tree().change_scene_to_file("res://scenes/game.tscn")
+	call_deferred("_change_scene", "res://scenes/game.tscn")

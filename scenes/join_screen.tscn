@@ -1,17 +1,37 @@
-[gd_scene load_steps=7 format=3]
+[gd_scene load_steps=9 format=3]
 
 [ext_resource type="Script" path="res://scripts/ui/join_screen.gd" id="1_join"]
-[ext_resource type="Environment" path="res://assets/env/environment.tres" id="2_env"]
-[ext_resource type="PlaneMesh" path="res://assets/env/sea_mesh.tres" id="3_seamesh"]
-[ext_resource type="StandardMaterial3D" path="res://assets/env/sea_material.tres" id="4_seamat"]
-[ext_resource type="CylinderMesh" path="res://assets/env/deco_island_mesh.tres" id="5_isle"]
-[ext_resource type="StandardMaterial3D" path="res://assets/env/deco_island_material.tres" id="6_islemat"]
+[ext_resource type="Script" path="res://scripts/ui/ui_backdrop.gd" id="2_backdrop"]
+[ext_resource type="Environment" path="res://assets/env/environment.tres" id="3_env"]
+[ext_resource type="PlaneMesh" path="res://assets/env/sea_mesh.tres" id="4_seamesh"]
+[ext_resource type="StandardMaterial3D" path="res://assets/env/sea_material.tres" id="5_seamat"]
+[ext_resource type="CylinderMesh" path="res://assets/env/deco_island_mesh.tres" id="6_isle"]
+[ext_resource type="StandardMaterial3D" path="res://assets/env/deco_island_material.tres" id="7_islemat"]
+
+[sub_resource type="StyleBoxFlat" id="CardStyle"]
+content_margin_left = 34.0
+content_margin_top = 30.0
+content_margin_right = 34.0
+content_margin_bottom = 30.0
+bg_color = Color(0.248524, 0.244588, 0.335179, 0.97)
+border_width_left = 4
+border_width_top = 4
+border_width_right = 4
+border_width_bottom = 4
+border_color = Color(0.486275, 0.603922, 0.584314, 1)
+corner_radius_top_left = 18
+corner_radius_top_right = 18
+corner_radius_bottom_right = 18
+corner_radius_bottom_left = 18
+shadow_color = Color(0.12, 0.12, 0.16, 0.55)
+shadow_size = 8
+shadow_offset = Vector2(4, 5)
 
 [node name="JoinScreen" type="Node3D"]
 script = ExtResource("1_join")
 
 [node name="WorldEnvironment" type="WorldEnvironment" parent="."]
-environment = ExtResource("2_env")
+environment = ExtResource("3_env")
 
 [node name="Sun" type="DirectionalLight3D" parent="."]
 rotation_degrees = Vector3(-50, -35, 0)
@@ -20,20 +40,20 @@ shadow_enabled = true
 
 [node name="Sea" type="MeshInstance3D" parent="."]
 position = Vector3(0, -1.15, 0)
-mesh = ExtResource("3_seamesh")
-material_override = ExtResource("4_seamat")
+mesh = ExtResource("4_seamesh")
+material_override = ExtResource("5_seamat")
 
 [node name="DecoIslandA" type="MeshInstance3D" parent="."]
 position = Vector3(-42, 0.2, -35)
 scale = Vector3(1.6, 1, 1.6)
-mesh = ExtResource("5_isle")
-material_override = ExtResource("6_islemat")
+mesh = ExtResource("6_isle")
+material_override = ExtResource("7_islemat")
 
 [node name="DecoIslandB" type="MeshInstance3D" parent="."]
 position = Vector3(38, 0.2, -55)
 scale = Vector3(1.1, 1, 1.1)
-mesh = ExtResource("5_isle")
-material_override = ExtResource("6_islemat")
+mesh = ExtResource("6_isle")
+material_override = ExtResource("7_islemat")
 
 [node name="Camera3D" type="Camera3D" parent="."]
 position = Vector3(0, 27, 63)
@@ -51,6 +71,28 @@ grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
 
+[node name="Backdrop" type="Control" parent="UI/Root"]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+script = ExtResource("2_backdrop")
+
+[node name="Card" type="PanelContainer" parent="UI/Root"]
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -470.0
+offset_top = -370.0
+offset_right = 470.0
+offset_bottom = 370.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_styles/panel = SubResource("CardStyle")
+
 [node name="VBox" type="VBoxContainer" parent="UI/Root"]
 anchors_preset = 8
 anchor_left = 0.5
@@ -58,9 +100,9 @@ anchor_top = 0.5
 anchor_right = 0.5
 anchor_bottom = 0.5
 offset_left = -430.0
-offset_top = -300.0
+offset_top = -330.0
 offset_right = 430.0
-offset_bottom = 300.0
+offset_bottom = 330.0
 grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
@@ -70,62 +112,74 @@ alignment = 1
 [node name="Title" type="Label" parent="UI/Root/VBox"]
 text = "集结你的队伍"
 horizontal_alignment = 1
-theme_override_font_sizes/font_size = 52
-theme_override_colors/font_color = Color(0.94902, 0.972549, 1, 1)
-theme_override_colors/font_shadow_color = Color(0, 0, 0, 0.5)
+theme_override_font_sizes/font_size = 56
+theme_override_colors/font_color = Color(0.96, 0.98, 0.95, 1)
+theme_override_colors/font_outline_color = Color(0.20, 0.23, 0.28, 1)
+theme_override_constants/outline_size = 8
+theme_override_colors/font_shadow_color = Color(0, 0, 0, 0.35)
 theme_override_constants/shadow_offset_x = 2
-theme_override_constants/shadow_offset_y = 3
+theme_override_constants/shadow_offset_y = 4
 
 [node name="SubTitle" type="Label" parent="UI/Root/VBox"]
 text = "键鼠：空格 / 回车 / 鼠标左键     手柄：A 键"
 horizontal_alignment = 1
-theme_override_font_sizes/font_size = 20
-theme_override_colors/font_color = Color(1, 0.886275, 0.560784, 1)
+theme_override_font_sizes/font_size = 22
+theme_override_colors/font_color = Color(0.62, 0.86, 0.75, 1)
+theme_override_colors/font_outline_color = Color(0.20, 0.23, 0.28, 1)
+theme_override_constants/outline_size = 4
 
 [node name="Spacer" type="Control" parent="UI/Root/VBox"]
-custom_minimum_size = Vector2(0, 18)
+custom_minimum_size = Vector2(0, 14)
 
 [node name="Slot1" type="Label" parent="UI/Root/VBox"]
-custom_minimum_size = Vector2(0, 42)
+custom_minimum_size = Vector2(0, 46)
 text = "P1    ——  等待加入 ——"
 horizontal_alignment = 1
-theme_override_font_sizes/font_size = 24
+theme_override_font_sizes/font_size = 26
 
 [node name="Slot2" type="Label" parent="UI/Root/VBox"]
-custom_minimum_size = Vector2(0, 42)
+custom_minimum_size = Vector2(0, 46)
 text = "P2    ——  等待加入 ——"
 horizontal_alignment = 1
-theme_override_font_sizes/font_size = 24
+theme_override_font_sizes/font_size = 26
 
 [node name="Slot3" type="Label" parent="UI/Root/VBox"]
-custom_minimum_size = Vector2(0, 42)
+custom_minimum_size = Vector2(0, 46)
 text = "P3    ——  等待加入 ——"
 horizontal_alignment = 1
-theme_override_font_sizes/font_size = 24
+theme_override_font_sizes/font_size = 26
 
 [node name="Slot4" type="Label" parent="UI/Root/VBox"]
-custom_minimum_size = Vector2(0, 42)
+custom_minimum_size = Vector2(0, 46)
 text = "P4    ——  等待加入 ——"
 horizontal_alignment = 1
-theme_override_font_sizes/font_size = 24
+theme_override_font_sizes/font_size = 26
 
 [node name="Status" type="Label" parent="UI/Root/VBox"]
-custom_minimum_size = Vector2(0, 36)
+custom_minimum_size = Vector2(0, 38)
 text = "至少需要 2 名玩家才能开战（当前 0 名）"
 horizontal_alignment = 1
-theme_override_font_sizes/font_size = 24
-theme_override_colors/font_color = Color(1, 0.886275, 0.560784, 1)
+theme_override_font_sizes/font_size = 26
+theme_override_colors/font_color = Color(1.0, 0.84, 0.52, 1)
+theme_override_colors/font_outline_color = Color(0.20, 0.23, 0.28, 1)
+theme_override_constants/outline_size = 4
 
 [node name="Info" type="Label" parent="UI/Root/VBox"]
-custom_minimum_size = Vector2(0, 28)
+custom_minimum_size = Vector2(0, 30)
 text = "已连接手柄：0  ·  键鼠 1 席  ·  最多 4 人"
 horizontal_alignment = 1
-theme_override_font_sizes/font_size = 16
-theme_override_colors/font_color = Color(0.72, 0.82, 0.9, 0.9)
+theme_override_font_sizes/font_size = 17
+theme_override_colors/font_color = Color(0.74, 0.82, 0.78, 0.9)
 
 [node name="Hint" type="Label" parent="UI/Root/VBox"]
-custom_minimum_size = Vector2(0, 30)
-text = "再按一次加入键 = 准备就绪 · Backspace / 手柄 B 退出 · 开战后无法加入新玩家"
+custom_minimum_size = Vector2(0, 32)
+text = "再按一次加入键 = 准备就绪 · Backspace / 手柄 B 退出席位 · Esc / 手柄 START 返回主菜单"
 horizontal_alignment = 1
 theme_override_font_sizes/font_size = 15
-theme_override_colors/font_color = Color(0.68, 0.76, 0.84, 0.85)
+theme_override_colors/font_color = Color(0.74, 0.82, 0.78, 0.9)
+
+[node name="BackButton" type="Button" parent="UI/Root/VBox"]
+custom_minimum_size = Vector2(260, 56)
+size_flags_horizontal = 4
+text = "返回主菜单"
+theme_override_font_sizes/font_size = 24

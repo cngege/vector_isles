@@ -155,13 +155,13 @@ func _action_down(action: String) -> bool:
 		return false
 	match action:
 		"gather", "confirm":
-			return Input.is_joy_button_pressed(joy_device, JOY_BUTTON_A)
+			return Input.is_joy_button_pressed(joy_device, GamepadMap.button(joy_device, "a"))
 		"close":
-			return Input.is_joy_button_pressed(joy_device, JOY_BUTTON_B)
+			return Input.is_joy_button_pressed(joy_device, GamepadMap.button(joy_device, "b"))
 		"fire":
-			return Input.is_joy_button_pressed(joy_device, JOY_BUTTON_X)
+			return Input.is_joy_button_pressed(joy_device, GamepadMap.button(joy_device, "x"))
 		"cycle":
-			return Input.is_joy_button_pressed(joy_device, JOY_BUTTON_Y)
+			return Input.is_joy_button_pressed(joy_device, GamepadMap.button(joy_device, "y"))
 		"panel_research":
 			return Input.is_joy_button_pressed(joy_device, JOY_BUTTON_LEFT_SHOULDER)
 		"panel_ops":

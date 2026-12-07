@@ -15,6 +15,7 @@ const SETTINGS_PATH := "user://settings.cfg"
 
 var _t := 0.0
 var _settings := {"fullscreen": false, "volume": 0.8}
+var _input_ready_at := 0
 
 
 func _ready() -> void:
@@ -30,6 +31,8 @@ func _ready() -> void:
 	_sync_controls()
 	settings_overlay.visible = false
 	start_button.grab_focus()
+	# 从对局返回主菜单时忽略同一按键的"余波"，避免 A 同时触发返回+开始游戏
+	_input_ready_at = Time.get_ticks_msec() + 300
 
 
 func _process(delta: float) -> void:
@@ -39,13 +42,16 @@ func _process(delta: float) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if Time.get_ticks_msec() < _input_ready_at:
+		return
 	if event is InputEventJoypadButton and event.pressed:
-		# 手柄 A 确认：兜底处理（即使 InputMap 的 ui_accept 未包含手柄按键也能点击）
-		if event.button_index == JOY_BUTTON_A:
+		var logical := GamepadMap.logical_of(event.device, event.button_index)
+		# 逻辑 A 确认（Switch Pro 物理 A 与 SDL 按钮交换由 GamepadMap 处理）
+		if logical == "a":
 			get_viewport().set_input_as_handled()
 			_activate_focus()
 			return
-		if event.button_index == JOY_BUTTON_B:
+		if logical == "b":
 			if settings_overlay.visible:
 				get_viewport().set_input_as_handled()
 				_close_settings()
@@ -90,13 +96,21 @@ func _on_quit_pressed() -> void:
 
 func _open_settings() -> void:
 	settings_overlay.visible = true
+	_set_background_focus(false)
 	fullscreen_check.grab_focus()
 
 
 func _close_settings() -> void:
 	settings_overlay.visible = false
+	_set_background_focus(true)
 	_save_settings()
 	settings_button.grab_focus()
+
+
+func _set_background_focus(enabled: bool) -> void:
+	for btn in [start_button, settings_button, quit_button]:
+		if btn != null:
+			(btn as Button).focus_mode = Control.FOCUS_ALL if enabled else Control.FOCUS_NONE
 
 
 # ---------------------------------------------------------------- 设置持久化

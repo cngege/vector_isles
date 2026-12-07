@@ -1,4 +1,4 @@
-# 设计说明 · 矢量群岛：飞控战争（五阶段）
+# 设计说明 · 矢量群岛：飞控战争（六阶段）
 
 ## 1. 场景与运行流程
 
@@ -22,7 +22,9 @@ main_menu.tscn ──(开始游戏)──> join_screen.tscn ──(≥2 人且�
 | `visibility.gd` | **渲染层单一所有者**：公共层 1 + 玩家岛层 2..5 | 所有视觉对象必须经它声明层，禁止手写层号 |
 | `input_source.gd` | 玩家输入源抽象（键鼠/手柄动作语义 + 边沿检测） | 动作映射集中一处；AI/网络玩家可实现同一接口 |
 | `join_roster.gd` | 集结规则纯逻辑（人数/准备/锁定） | 不依赖场景树，可单测 |
-| `join_screen.gd` | 设备输入 → 名单；倒计时；写名单并切场景 | 开战后 `close()` |
+| `join_screen.gd` | 设备输入 → 名单；倒计时；写名单并切场景；**返回主菜单**（按钮 / Esc / 手柄 START） | 开战后 `close()` |
+| `gamepad_map.gd` | 逻辑手柄按键映射：标准 XInput 与 Nintendo Switch Pro（AB/XY 交换）检测 | 菜单/输入/提示统一入口 |
+| `ui_style.gd` / `ui_backdrop.gd` | 卡通风 UI 调色板/StyleBox 工具、薄荷绿星光背景绘制 | 六阶段 UI 风格 |
 | `game_manager.gd` | 岛屿与玩家初始化、分屏、输入路由、研究/NPC/无人机/防卫/胜负/菜单 | 玩家命令（采集/建造/研究/发射）的唯一入口 |
 | `island_builder.gd` | 随机地形 + 摆放建筑/资源节点 + 生成环形导航网格 | 只做岛屿组成；网格原语在 `mesh_kit.gd`，建筑与导航在 `buildings.gd` |
 | `mesh_kit.gd` | 通用网格/材质/3D 标签/字体工具库 | 不负责渲染层（由 Visibility 统一写入） |
@@ -65,6 +67,9 @@ main_menu.tscn ──(开始游戏)──> join_screen.tscn ──(≥2 人且�
   - 每个玩家只看到自己设备的提示，避免"键鼠玩家看到手柄按键"的割裂。
   - 结算画面：手柄 A 优先激活当前聚焦按钮（`_activate_settlement_focus()`），无聚焦按钮时才默认再来一局；
     B/START 返回主菜单，保证纯手柄玩家能离开结算画面。
+  - 六阶段：`GamepadMap` 统一手柄物理按键——标准手柄 A=南/B=东/X=西/Y=北；Switch Pro 在 SDL 下按位置映射
+    （物理 A=按钮1、物理 B=按钮0、物理 X=按钮3、物理 Y=按钮2），因此逻辑 A/B、X/Y 自动交换；检测基于
+    `Input.get_joy_name` / `Input.get_joy_info`（含 switch/nintendo/joy-con/pro controller 关键词）。
 
 ## 5. 研究状态机
 
@@ -158,7 +163,7 @@ researching --(研究所被摧毁)--> available（进度取消）
 
 ## 12. 确定性验证
 
-`tests/smoke_test.gd`（headless `--script`，当前 **226 项断言**）覆盖：集结规则、资源/研究状态机、研究所摧毁与修复、
+`tests/smoke_test.gd`（headless `--script`，当前 **251 项断言**）覆盖：集结规则、资源/研究状态机、研究所摧毁与修复、
 随机岛屿/资源刷新、可见性规则、共享环境资源、NPC 刷新上限与最后一名补充、**NPC 导航网格/寻路路径/6 名 NPC 分散站位**、
 弩炮研究门槛与 30 伤害、弩炮瞄准面板/弹道预览数据/命中与落空/从设备位置发射、无人机生产/航弹/自动飞控 70% 飞丢（注入 lost_roll）/
 远控雷达 900 格与设备像素/接触伤害/无航弹无伤害/手动引爆、苍穹 15 秒冷却与升级（11 秒）/手动装填与弹药消耗/
@@ -173,7 +178,7 @@ researching --(研究所被摧毁)--> available（进度取消）
 `tests/preview_phase5_mine.tscn`（矿场内部采集）、`tests/preview_phase5_buildings.tscn`（细化建筑模型）、
 `scenes/main_menu.tscn`（左选项右 Logo + 设置页）。
 
-## 13. 弩炮瞄准 · 装填与经济（三~五阶段）
+## 13. 弩炮瞄准 · 装填与经济（三~六阶段）
 
 - 不再单键智能瞄准：F/X 打开「弩炮瞄准」面板；↑↓ 调整垂直仰角、←→ 调整水平方位（键盘 W/S·A/D，手柄十字键），
   回车/A 确认发射，Backspace/B 取消。
@@ -181,15 +186,14 @@ researching --(研究所被摧毁)--> available（进度取消）
 - 弹道模型：v=92、g=30；水平射程 `R(θ)=v²·sin(2θ)/g`。命中条件：`|方位偏差| ≤ 6°` 且 `|R - 目标距离| ≤ 30`。
 - 面板实时显示：水平方位、垂直仰角、理论射程、目标距离/方位/偏差、建议仰角与"可命中"标记。
 - 发射点：`PlayerState.ballista_nodes` 中最近建造的一座弩炮的位置（修复了从基地中心发射的问题）；未命中时箭矢按射程落海。
-- 发射物复用 `Projectile`（可参数化时长/弧高，可被苍穹拦截），命中结算伤害 30×弩炮等级。
+- 发射物复用 `Projectile`（可参数化时长/弧高，可被苍穹拦截），命中结算伤害 Lv1=5 / Lv2=10。
 - 四阶段：面板内嵌 `AimPreview` 弹道可视化；五阶段扩展为**上下两段**：
   - 上段**俯视图**：目标方向固定朝上，瞄准线按 `bearing_diff` 旋转，画出 ±6° 容差锥、偏差弧、目标点与落点，
     直接表现水平方位偏差；
   - 下段**侧视图**：横轴距离、纵轴高度、发射点、抛物线（当前仰角）、落点、目标竖线、±30 命中容差带、可命中打勾；
   - 两段数据与命中判定共用 `PlayerHUD.aim_plot_data()`。
-- 五阶段经济与装填：每箭消耗 `BALLISTA_BOLT_COST`（木10/铁5/铜1）；发射后 `cooldown = BALLISTA_RELOAD_TIME = 10 秒`
-  并**关闭瞄准面板**，必须重新打开并重新瞄准；装填期间/资源不足时发射被拒绝且不进入冷却。
-  弩炮面板顶部显示「装填 X 秒」，瞄准行显示每箭成本。
+- 弩炮：最高 2 级，伤害 **Lv1=5 / Lv2=10**（六阶段从 30 下调）；**发射后装填 10 秒**，每箭消耗木10/铁5/铜1，
+  发射后关闭瞄准面板必须重新打开并重新瞄准；装填期间/资源不足时发射被拒绝且不进入冷却。
 
 ## 14. 淘汰重排与缩略显示（三阶段）
 
@@ -266,15 +270,40 @@ researching --(研究所被摧毁)--> available（进度取消）
 
 ## 23. 版本控制（五阶段）
 
-- `git init` 建立仓库；`.gitignore` 忽略 `.godot/`、`exe/`、`xe/`、`*.exe`、`*.pck`、`.dsh/` 等构建/本地文件。
+- `git init` 建立仓库；`.gitignore` 忽略 `.godot/`、`exe/`、`*.exe`、`*.pck`、`.dsh/` 等构建/本地文件。
 - 提交阶段基线后按阶段提交源码/文档/测试；导出构建通过 `--export-release` 重新生成，不入库。
 
-## 24. 明确的边界假设
+## 24. 六阶段 UI 风格（参考 GodotGameUI）
+
+- 主题 `assets/theme/ui_theme.tres`：ZCOOL KuaiLe 卡通字体（SIL OFL，`assets/fonts/` + 许可证文件）；
+  深紫圆角面板（#3F3E56）+ 薄荷描边（#7C9A95）+ 厚阴影；按钮 normal/hover/pressed/focus 四种 StyleBox；
+  HSlider 绿色填充、深色轨道；ProgressBar 绿色填充。
+- 背景 `UIBackdrop`：薄荷绿底 + 缓慢漂移的四角星光点（纯代码绘制，不复制参考仓库素材）。
+- 全部 UI 重制：主菜单左卡片/右大 Logo、集结队伍卡片、设置页、暂停菜单、结算面板、对局 HUD（顶栏/研究/作战/瞄准/雷达）
+  使用同一调色板与字体；HUD 仍保留分屏紧凑模式。
+- 鸣谢：主菜单底部、结算页、暂停菜单底部 + `docs/CREDITS.md` 标注 UI 风格参考
+  ModuleCode / GodotGameUI、字体 ZCOOL KuaiLe（SIL OFL）、Godot Engine。
+
+## 25. Switch Pro 手柄映射与返回崩溃修复（六阶段）
+
+- `GamepadMap` 按设备名/信息识别 Nintendo Switch Pro：逻辑 A/B、X/Y 交换，使
+  「提示 B 关闭」时物理 B 真正关闭、「物理 A 确认」时确认；菜单兜底、结算、暂停、HUD 轮询全部走该映射。
+- 游戏结束返回主菜单崩溃修复：
+  - `_return_to_menu` / `_restart_match` 改为 `call_deferred` 切场景 + `_changing_scene` 防重入，避免在事件分发中释放场景；
+  - 主菜单 `_input_ready_at` 300ms 输入缓冲，防止同一手柄 A 在返回菜单后又立即触发「开始游戏」；
+  - 手柄事件在游戏内先 `set_input_as_handled()`，不再传给新场景。
+
+## 26. 集结页返回与弩炮伤害（六阶段）
+
+- 集结页新增「返回主菜单」按钮，并支持 Esc / 手柄 START 返回；Backspace / 手柄 B 仍只退出席位。
+- 弩炮伤害改为 `BALLISTA_DAMAGE_BY_LEVEL = [5, 10]`（Lv1/Lv2），HUD/结算/测试同步。
+
+## 27. 明确的边界假设
 
 - 本地分屏固定 2-4 人：分屏布局分支、配色数组、集结槽位按 ≤4 硬编码；新增人数需扩展这些位置。
 - 导航网格是平面环形：只挖空中央基地平台，树木/矿石/建筑不参与避障（NPC 可穿过树木）；NPC 未使用
   NavigationAgent3D 的 avoidance 代理，使用轻量排斥避让。
 - 矿场内部为抽象采集：NPC 隐藏并计时产出，不模拟地底行走或采矿动画；矿脉复用资源点 20 秒刷新。
 - UI 产出策略：菜单/集结界面用场景文件搭建；对局 HUD/面板/雷达由代码构建（便于按玩家动态创建）。
-- 中文字体依赖系统字体；无内置字体文件。
+- 中文字体为内置 ZCOOL KuaiLe（SIL OFL）；若替换字体需同步更新 `assets/theme/ui_theme.tres` 与鸣谢。
 - 无物理碰撞模拟（Jolt 已移除），移动均为直接位置更新；无音效、无存档/联机/AI 对手。

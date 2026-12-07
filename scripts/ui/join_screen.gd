@@ -16,6 +16,7 @@ const Session = preload("res://scripts/core/game_session.gd")
 @onready var status_label: Label = $UI/Root/VBox/Status
 @onready var info_label: Label = $UI/Root/VBox/Info
 @onready var hint_label: Label = $UI/Root/VBox/Hint
+@onready var back_button: Button = $UI/Root/VBox/BackButton
 
 var roster := JoinRoster.new()
 var countdown := -1.0
@@ -25,7 +26,16 @@ var _t := 0.0
 
 func _ready() -> void:
 	roster = JoinRoster.new()
+	back_button.pressed.connect(_return_to_menu)
 	_refresh()
+
+
+## 返回主菜单（修复：集结页此前只能退出席位，无法离开页面）
+func _return_to_menu() -> void:
+	if started:
+		return
+	Session.reset()
+	get_tree().change_scene_to_file("res://scenes/main_menu.tscn")
 
 
 func _process(delta: float) -> void:
@@ -55,13 +65,18 @@ func _unhandled_input(event: InputEvent) -> void:
 				roster.press("keyboard", -1)
 			KEY_BACKSPACE:
 				roster.leave("keyboard", -1)
+			KEY_ESCAPE:
+				_return_to_menu()
 	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		roster.press("keyboard", -1)
 	elif event is InputEventJoypadButton and event.pressed:
-		if event.button_index == JOY_BUTTON_A:
+		var logical := GamepadMap.logical_of(event.device, event.button_index)
+		if logical == "a":
 			roster.press("gamepad", event.device)
-		elif event.button_index == JOY_BUTTON_B or event.button_index == JOY_BUTTON_BACK:
+		elif logical == "b" or logical == "back":
 			roster.leave("gamepad", event.device)
+		elif logical == "start":
+			_return_to_menu()
 
 
 func _refresh() -> void:

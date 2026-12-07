@@ -1,41 +1,56 @@
 [gd_scene load_steps=10 format=3]
 
 [ext_resource type="Script" path="res://scripts/ui/main_menu.gd" id="1_menu"]
-[ext_resource type="Environment" path="res://assets/env/environment.tres" id="2_env"]
-[ext_resource type="PlaneMesh" path="res://assets/env/sea_mesh.tres" id="3_seamesh"]
-[ext_resource type="StandardMaterial3D" path="res://assets/env/sea_material.tres" id="4_seamat"]
-[ext_resource type="CylinderMesh" path="res://assets/env/deco_island_mesh.tres" id="5_isle"]
-[ext_resource type="StandardMaterial3D" path="res://assets/env/deco_island_material.tres" id="6_islemat"]
+[ext_resource type="Script" path="res://scripts/ui/ui_backdrop.gd" id="2_backdrop"]
+[ext_resource type="Environment" path="res://assets/env/environment.tres" id="3_env"]
+[ext_resource type="PlaneMesh" path="res://assets/env/sea_mesh.tres" id="4_seamesh"]
+[ext_resource type="StandardMaterial3D" path="res://assets/env/sea_material.tres" id="5_seamat"]
+[ext_resource type="CylinderMesh" path="res://assets/env/deco_island_mesh.tres" id="6_isle"]
+[ext_resource type="StandardMaterial3D" path="res://assets/env/deco_island_material.tres" id="7_islemat"]
 
-[sub_resource type="StyleBoxFlat" id="LeftPanelStyle"]
-bg_color = Color(0.035, 0.06, 0.1, 0.82)
-border_width_left = 1
-border_width_top = 1
-border_width_right = 1
-border_width_bottom = 1
-border_color = Color(1, 1, 1, 0.08)
-corner_radius_top_left = 14
-corner_radius_top_right = 14
-corner_radius_bottom_right = 14
-corner_radius_bottom_left = 14
+[sub_resource type="StyleBoxFlat" id="CardStyle"]
+content_margin_left = 30.0
+content_margin_top = 28.0
+content_margin_right = 30.0
+content_margin_bottom = 28.0
+bg_color = Color(0.248524, 0.244588, 0.335179, 0.97)
+border_width_left = 4
+border_width_top = 4
+border_width_right = 4
+border_width_bottom = 4
+border_color = Color(0.486275, 0.603922, 0.584314, 1)
+corner_radius_top_left = 18
+corner_radius_top_right = 18
+corner_radius_bottom_right = 18
+corner_radius_bottom_left = 18
+shadow_color = Color(0.12, 0.12, 0.16, 0.55)
+shadow_size = 8
+shadow_offset = Vector2(4, 5)
 
-[sub_resource type="StyleBoxFlat" id="CenterPanelStyle"]
-bg_color = Color(0.04, 0.07, 0.12, 0.97)
-border_width_left = 1
-border_width_top = 1
-border_width_right = 1
-border_width_bottom = 1
-border_color = Color(1, 1, 1, 0.12)
-corner_radius_top_left = 14
-corner_radius_top_right = 14
-corner_radius_bottom_right = 14
-corner_radius_bottom_left = 14
+[sub_resource type="StyleBoxFlat" id="CenterStyle"]
+content_margin_left = 36.0
+content_margin_top = 28.0
+content_margin_right = 36.0
+content_margin_bottom = 28.0
+bg_color = Color(0.248524, 0.244588, 0.335179, 0.99)
+border_width_left = 4
+border_width_top = 4
+border_width_right = 4
+border_width_bottom = 4
+border_color = Color(0.486275, 0.603922, 0.584314, 1)
+corner_radius_top_left = 18
+corner_radius_top_right = 18
+corner_radius_bottom_right = 18
+corner_radius_bottom_left = 18
+shadow_color = Color(0.12, 0.12, 0.16, 0.55)
+shadow_size = 8
+shadow_offset = Vector2(4, 5)
 
 [node name="MainMenu" type="Node3D"]
 script = ExtResource("1_menu")
 
 [node name="WorldEnvironment" type="WorldEnvironment" parent="."]
-environment = ExtResource("2_env")
+environment = ExtResource("3_env")
 
 [node name="Sun" type="DirectionalLight3D" parent="."]
 rotation_degrees = Vector3(-50, -35, 0)
@@ -44,26 +59,20 @@ shadow_enabled = true
 
 [node name="Sea" type="MeshInstance3D" parent="."]
 position = Vector3(0, -1.15, 0)
-mesh = ExtResource("3_seamesh")
-material_override = ExtResource("4_seamat")
+mesh = ExtResource("4_seamesh")
+material_override = ExtResource("5_seamat")
 
 [node name="DecoIslandA" type="MeshInstance3D" parent="."]
 position = Vector3(-42, 0.2, -35)
 scale = Vector3(1.6, 1, 1.6)
-mesh = ExtResource("5_isle")
-material_override = ExtResource("6_islemat")
+mesh = ExtResource("6_isle")
+material_override = ExtResource("7_islemat")
 
 [node name="DecoIslandB" type="MeshInstance3D" parent="."]
 position = Vector3(38, 0.2, -55)
 scale = Vector3(1.1, 1, 1.1)
-mesh = ExtResource("5_isle")
-material_override = ExtResource("6_islemat")
-
-[node name="DecoIslandC" type="MeshInstance3D" parent="."]
-position = Vector3(0, 0.2, -95)
-scale = Vector3(2.2, 1.4, 2.2)
-mesh = ExtResource("5_isle")
-material_override = ExtResource("6_islemat")
+mesh = ExtResource("6_isle")
+material_override = ExtResource("7_islemat")
 
 [node name="Camera3D" type="Camera3D" parent="."]
 position = Vector3(0, 28, 64)
@@ -81,64 +90,80 @@ grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
 
-[node name="LeftPanel" type="PanelContainer" parent="UI/Root"]
-anchor_left = 0.05
-anchor_top = 0.17
-anchor_right = 0.42
-anchor_bottom = 0.86
+[node name="Backdrop" type="Control" parent="UI/Root"]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
-theme_override_styles/panel = SubResource("LeftPanelStyle")
+mouse_filter = 2
+script = ExtResource("2_backdrop")
+
+[node name="LeftPanel" type="PanelContainer" parent="UI/Root"]
+anchor_left = 0.05
+anchor_top = 0.16
+anchor_right = 0.42
+anchor_bottom = 0.85
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_styles/panel = SubResource("CardStyle")
 
 [node name="Margin" type="MarginContainer" parent="UI/Root/LeftPanel"]
-theme_override_constants/margin_left = 26
-theme_override_constants/margin_top = 24
-theme_override_constants/margin_right = 26
-theme_override_constants/margin_bottom = 24
+theme_override_constants/margin_left = 6
+theme_override_constants/margin_top = 6
+theme_override_constants/margin_right = 6
+theme_override_constants/margin_bottom = 6
 
 [node name="VBox" type="VBoxContainer" parent="UI/Root/LeftPanel/Margin"]
-theme_override_constants/separation = 10
+theme_override_constants/separation = 12
 alignment = 1
 
 [node name="BrandSmall" type="Label" parent="UI/Root/LeftPanel/Margin/VBox"]
 text = "矢量群岛"
-theme_override_font_sizes/font_size = 40
-theme_override_colors/font_color = Color(0.95, 0.97, 1, 1)
+theme_override_font_sizes/font_size = 46
+theme_override_colors/font_color = Color(0.96, 0.98, 0.95, 1)
+theme_override_colors/font_outline_color = Color(0.20, 0.23, 0.28, 1)
+theme_override_constants/outline_size = 6
+theme_override_colors/font_shadow_color = Color(0, 0, 0, 0.35)
+theme_override_constants/shadow_offset_x = 2
+theme_override_constants/shadow_offset_y = 3
 
 [node name="BrandSub" type="Label" parent="UI/Root/LeftPanel/Margin/VBox"]
 text = "飞 控 战 争"
-theme_override_font_sizes/font_size = 20
-theme_override_colors/font_color = Color(1, 0.886275, 0.560784, 1)
+theme_override_font_sizes/font_size = 24
+theme_override_colors/font_color = Color(0.62, 0.86, 0.75, 1)
+theme_override_colors/font_outline_color = Color(0.20, 0.23, 0.28, 1)
+theme_override_constants/outline_size = 4
 
 [node name="SpacerTop" type="Control" parent="UI/Root/LeftPanel/Margin/VBox"]
 custom_minimum_size = Vector2(0, 18)
 
 [node name="StartButton" type="Button" parent="UI/Root/LeftPanel/Margin/VBox"]
-custom_minimum_size = Vector2(300, 60)
+custom_minimum_size = Vector2(320, 64)
 size_flags_horizontal = 4
 text = "开始游戏"
-theme_override_font_sizes/font_size = 26
+theme_override_font_sizes/font_size = 28
 
 [node name="SettingsButton" type="Button" parent="UI/Root/LeftPanel/Margin/VBox"]
-custom_minimum_size = Vector2(300, 60)
+custom_minimum_size = Vector2(320, 64)
 size_flags_horizontal = 4
 text = "设置"
-theme_override_font_sizes/font_size = 26
+theme_override_font_sizes/font_size = 28
 
 [node name="QuitButton" type="Button" parent="UI/Root/LeftPanel/Margin/VBox"]
-custom_minimum_size = Vector2(300, 60)
+custom_minimum_size = Vector2(320, 64)
 size_flags_horizontal = 4
 text = "退出游戏"
-theme_override_font_sizes/font_size = 26
+theme_override_font_sizes/font_size = 28
 
 [node name="SpacerBottom" type="Control" parent="UI/Root/LeftPanel/Margin/VBox"]
-custom_minimum_size = Vector2(0, 14)
+custom_minimum_size = Vector2(0, 12)
 
 [node name="Version" type="Label" parent="UI/Root/LeftPanel/Margin/VBox"]
-text = "v0.3 · 本地分屏 2-4 人"
+text = "v0.6 · 本地分屏 2-4 人"
 horizontal_alignment = 1
-theme_override_font_sizes/font_size = 13
-theme_override_colors/font_color = Color(0.7, 0.78, 0.86, 0.85)
+theme_override_font_sizes/font_size = 15
+theme_override_colors/font_color = Color(0.74, 0.82, 0.78, 0.9)
 
 [node name="RightLogo" type="Control" parent="UI/Root"]
 anchors_preset = 15
@@ -154,42 +179,68 @@ anchor_left = 0.0
 anchor_top = 0.5
 anchor_right = 1.0
 anchor_bottom = 0.5
-offset_top = -170.0
-offset_bottom = 170.0
+offset_top = -180.0
+offset_bottom = 180.0
 grow_horizontal = 2
 grow_vertical = 2
 alignment = 1
-theme_override_constants/separation = 6
+theme_override_constants/separation = 8
 
 [node name="BigLogo" type="Label" parent="UI/Root/RightLogo/LogoVBox"]
 text = "矢量群岛"
 horizontal_alignment = 1
-theme_override_font_sizes/font_size = 110
-theme_override_colors/font_color = Color(0.96, 0.98, 1, 1)
-theme_override_colors/font_shadow_color = Color(0, 0, 0, 0.6)
+theme_override_font_sizes/font_size = 112
+theme_override_colors/font_color = Color(0.96, 0.98, 0.95, 1)
+theme_override_colors/font_outline_color = Color(0.20, 0.23, 0.28, 1)
+theme_override_constants/outline_size = 12
+theme_override_colors/font_shadow_color = Color(0, 0, 0, 0.35)
 theme_override_constants/shadow_offset_x = 4
-theme_override_constants/shadow_offset_y = 5
+theme_override_constants/shadow_offset_y = 6
 
 [node name="LogoSub" type="Label" parent="UI/Root/RightLogo/LogoVBox"]
 text = "飞 控 战 争"
 horizontal_alignment = 1
-theme_override_font_sizes/font_size = 44
-theme_override_colors/font_color = Color(1, 0.886275, 0.560784, 1)
-theme_override_colors/font_shadow_color = Color(0, 0, 0, 0.5)
+theme_override_font_sizes/font_size = 48
+theme_override_colors/font_color = Color(0.62, 0.86, 0.75, 1)
+theme_override_colors/font_outline_color = Color(0.20, 0.23, 0.28, 1)
+theme_override_constants/outline_size = 8
+theme_override_colors/font_shadow_color = Color(0, 0, 0, 0.35)
 theme_override_constants/shadow_offset_x = 2
 theme_override_constants/shadow_offset_y = 3
 
 [node name="LogoEn" type="Label" parent="UI/Root/RightLogo/LogoVBox"]
 text = "V E C T O R   I S L E S"
 horizontal_alignment = 1
-theme_override_font_sizes/font_size = 20
-theme_override_colors/font_color = Color(0.72, 0.82, 0.9, 0.85)
+theme_override_font_sizes/font_size = 22
+theme_override_colors/font_color = Color(0.86, 0.94, 0.90, 0.95)
+theme_override_colors/font_outline_color = Color(0.20, 0.23, 0.28, 1)
+theme_override_constants/outline_size = 4
 
 [node name="LogoHint" type="Label" parent="UI/Root/RightLogo/LogoVBox"]
 text = "3D 岛屿战略 · 采集 / 研究 / 无人机 / 苍穹防卫"
 horizontal_alignment = 1
-theme_override_font_sizes/font_size = 15
-theme_override_colors/font_color = Color(0.7, 0.8, 0.9, 0.7)
+theme_override_font_sizes/font_size = 17
+theme_override_colors/font_color = Color(0.74, 0.82, 0.78, 0.9)
+theme_override_colors/font_outline_color = Color(0.20, 0.23, 0.28, 1)
+theme_override_constants/outline_size = 4
+
+[node name="Credits" type="Label" parent="UI/Root"]
+anchor_left = 0.0
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = 24.0
+offset_top = -42.0
+offset_right = -24.0
+offset_bottom = -14.0
+grow_horizontal = 2
+grow_vertical = 0
+text = "鸣谢：UI 风格参考 ModuleCode / GodotGameUI（github.com/ModuleCode/GodotGameUI） · 字体 ZCOOL KuaiLe（SIL OFL） · Godot Engine"
+horizontal_alignment = 1
+theme_override_font_sizes/font_size = 14
+theme_override_colors/font_color = Color(0.86, 0.94, 0.90, 0.9)
+theme_override_colors/font_outline_color = Color(0.18, 0.22, 0.26, 1)
+theme_override_constants/outline_size = 4
 
 [node name="SettingsOverlay" type="Control" parent="UI/Root"]
 visible = false
@@ -205,7 +256,7 @@ anchor_right = 1.0
 anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
-color = Color(0.01, 0.02, 0.04, 0.66)
+color = Color(0.09, 0.09, 0.13, 0.68)
 mouse_filter = 2
 
 [node name="CenterPanel" type="PanelContainer" parent="UI/Root/SettingsOverlay"]
@@ -214,27 +265,30 @@ anchor_top = 0.5
 anchor_right = 0.5
 anchor_bottom = 0.5
 offset_left = -350.0
-offset_top = -240.0
+offset_top = -250.0
 offset_right = 350.0
-offset_bottom = 240.0
+offset_bottom = 250.0
 grow_horizontal = 2
 grow_vertical = 2
-theme_override_styles/panel = SubResource("CenterPanelStyle")
+theme_override_styles/panel = SubResource("CenterStyle")
 
 [node name="Margin" type="MarginContainer" parent="UI/Root/SettingsOverlay/CenterPanel"]
-theme_override_constants/margin_left = 34
-theme_override_constants/margin_top = 26
-theme_override_constants/margin_right = 34
-theme_override_constants/margin_bottom = 26
+theme_override_constants/margin_left = 6
+theme_override_constants/margin_top = 6
+theme_override_constants/margin_right = 6
+theme_override_constants/margin_bottom = 6
 
 [node name="VBox" type="VBoxContainer" parent="UI/Root/SettingsOverlay/CenterPanel/Margin"]
-theme_override_constants/separation = 16
+theme_override_constants/separation = 18
 alignment = 1
 
 [node name="Title" type="Label" parent="UI/Root/SettingsOverlay/CenterPanel/Margin/VBox"]
 text = "设置"
 horizontal_alignment = 1
-theme_override_font_sizes/font_size = 40
+theme_override_font_sizes/font_size = 44
+theme_override_colors/font_color = Color(0.96, 0.98, 0.95, 1)
+theme_override_colors/font_outline_color = Color(0.20, 0.23, 0.28, 1)
+theme_override_constants/outline_size = 8
 
 [node name="Sep1" type="HSeparator" parent="UI/Root/SettingsOverlay/CenterPanel/Margin/VBox"]
 
@@ -244,7 +298,7 @@ theme_override_constants/separation = 16
 [node name="Label" type="Label" parent="UI/Root/SettingsOverlay/CenterPanel/Margin/VBox/VideoRow"]
 size_flags_horizontal = 3
 text = "全屏显示"
-theme_override_font_sizes/font_size = 22
+theme_override_font_sizes/font_size = 24
 
 [node name="FullscreenCheck" type="CheckButton" parent="UI/Root/SettingsOverlay/CenterPanel/Margin/VBox/VideoRow"]
 
@@ -254,7 +308,7 @@ theme_override_constants/separation = 16
 [node name="Label" type="Label" parent="UI/Root/SettingsOverlay/CenterPanel/Margin/VBox/AudioRow"]
 custom_minimum_size = Vector2(120, 0)
 text = "主音量"
-theme_override_font_sizes/font_size = 22
+theme_override_font_sizes/font_size = 24
 
 [node name="VolumeSlider" type="HSlider" parent="UI/Root/SettingsOverlay/CenterPanel/Margin/VBox/AudioRow"]
 custom_minimum_size = Vector2(260, 0)
@@ -268,18 +322,18 @@ value = 80.0
 custom_minimum_size = Vector2(60, 0)
 text = "80%"
 horizontal_alignment = 2
-theme_override_font_sizes/font_size = 20
+theme_override_font_sizes/font_size = 22
 
 [node name="Hint" type="Label" parent="UI/Root/SettingsOverlay/CenterPanel/Margin/VBox"]
 text = "设置会自动保存，下次启动生效"
 horizontal_alignment = 1
-theme_override_font_sizes/font_size = 14
-theme_override_colors/font_color = Color(0.72, 0.8, 0.88, 0.9)
+theme_override_font_sizes/font_size = 15
+theme_override_colors/font_color = Color(0.74, 0.82, 0.78, 0.9)
 
 [node name="Sep2" type="HSeparator" parent="UI/Root/SettingsOverlay/CenterPanel/Margin/VBox"]
 
 [node name="BackButton" type="Button" parent="UI/Root/SettingsOverlay/CenterPanel/Margin/VBox"]
-custom_minimum_size = Vector2(220, 54)
+custom_minimum_size = Vector2(220, 56)
 size_flags_horizontal = 4
 text = "返回"
 theme_override_font_sizes/font_size = 24
