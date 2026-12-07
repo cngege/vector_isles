@@ -34,6 +34,7 @@ func _run() -> void:
 	await _test_elimination_layout()
 	await _test_phase4_nav()
 	await _test_four_player_hud()
+	await _test_phase5_gathering()
 	if failures == 0:
 		print("SMOKE RESULT: PASS")
 	else:
@@ -135,6 +136,16 @@ func _test_island_and_resource_respawn() -> void:
 	_check(wood >= 10, "树木数量 ≥ 10（%d）" % wood)
 	_check(iron >= 2 and iron <= 3, "铁矿数量随机 2-3（%d）" % iron)
 	_check(copper >= 2 and copper <= 3, "铜矿数量随机 2-3（%d）" % copper)
+	var ores_subsurface := true
+	var ores_no_visual := true
+	for node in island.resource_nodes:
+		if is_instance_valid(node) and node.res_type != GameConst.RES_WOOD:
+			if not node.subsurface:
+				ores_subsurface = false
+			if node.visual_root != null or node.get_child_count() > 0:
+				ores_no_visual = false
+	_check(ores_subsurface, "铁/铜矿脉位于矿场内部（不裸露地表）")
+	_check(ores_no_visual, "矿脉没有地表模型")
 
 	var tree: ResourceNode = null
 	for node in island.resource_nodes:
@@ -210,7 +221,10 @@ func _test_autopilot_rule() -> void:
 	_check(GameConst.BALLISTA_DAMAGE_PER_LEVEL == 30, "弩炮伤害已减半（30/级）")
 	# 三阶段数值
 	_check(GameConst.NPC_SPAWN_INTERVAL == 180.0, "NPC 每 3 分钟刷新一名")
-	_check(GameConst.GATHER_TIME < 1.0, "采集耗时缩短（%.1f 秒/趟）" % GameConst.GATHER_TIME)
+	_check(GameConst.GATHER_TIME > 1.0, "树木采集速度降低（%.1f 秒/趟）" % GameConst.GATHER_TIME)
+	_check(GameConst.MINE_GATHER_TIME > GameConst.GATHER_TIME, "矿场内部采集更慢（%.1f 秒/趟）" % GameConst.MINE_GATHER_TIME)
+	_check(GameConst.BALLISTA_RELOAD_TIME == 10.0, "弩炮发射后装填 10 秒")
+	_check(int(GameConst.BALLISTA_BOLT_COST.get("wood", 0)) == 10 and int(GameConst.BALLISTA_BOLT_COST.get("iron", 0)) == 5 and int(GameConst.BALLISTA_BOLT_COST.get("copper", 0)) == 1, "每支弩箭消耗木10/铁5/铜1")
 	_check(GameConst.SKY_GUARD_COOLDOWN == 15.0, "苍穹基础发射冷却 15 秒")
 	_check(GameConst.AA_MAX_AMMO == 4, "苍穹可装填多枚拦截弹（上限 4）")
 	_check(GameConst.INTERCEPTOR_COST.has("iron") and GameConst.INTERCEPTOR_COST.has("copper"), "拦截弹制造消耗物资")
@@ -333,19 +347,40 @@ func _test_game_integration() -> void:
 	_check(plot.has("range") and plot.has("dist") and plot.has("hit") and plot.has("apex"), "弹道预览数据完整（射程/目标距离/命中/弧高）")
 	_check(float(plot["range"]) > 0.0, "弹道预览给出理论射程")
 	_check(ballista_node != null, "记录弩炮设备节点")
+	# 水平偏差必须进入可视化数据（俯视图按 bearing_diff 旋转瞄准线）
+	game.adjust_aim(0, 4.0, 0.0)
+	var dev_plot: Dictionary = rig0.hud.aim_plot_data()
+	_check(absf(float(dev_plot["bearing_diff"])) > 1.0 and bool(dev_plot["hit"]) == false, "水平偏差反映到弹道预览数据")
+	game.open_aim_panel(0)  # 重新瞄准回目标方向
+	var bolt_wood_before: int = p0.get_resource("wood")
+	var bolt_iron_before: int = p0.get_resource("iron")
+	var bolt_copper_before: int = p0.get_resource("copper")
 	game.fire_ballista_aimed(0)
-	_check(p0.cooldown > 0.0, "弩炮发射进入冷却")
+	_check(p0.cooldown >= 9.9, "弩炮发射后进入 10 秒装填（%.1f）" % p0.cooldown)
+	_check(rig0.hud.is_panel_open() == false, "发射后关闭瞄准面板，必须重新瞄准")
+	_check(p0.get_resource("wood") == bolt_wood_before - int(GameConst.BALLISTA_BOLT_COST["wood"]), "每箭消耗木头 10")
+	_check(p0.get_resource("iron") == bolt_iron_before - int(GameConst.BALLISTA_BOLT_COST["iron"]), "每箭消耗铁 5")
+	_check(p0.get_resource("copper") == bolt_copper_before - int(GameConst.BALLISTA_BOLT_COST["copper"]), "每箭消耗铜 1")
+	# 装填期间不能再次发射
+	game.open_aim_panel(0)
+	game.fire_ballista_aimed(0)
+	_check(p0.cooldown >= 9.9, "装填期间无法再次发射")
+	rig0.hud.close_panel()
 	var last_proj = game.projectiles[game.projectiles.size() - 1]
 	var origin_ok: bool = is_instance_valid(last_proj) and ballista_node != null and last_proj.global_position.distance_to(ballista_node.global_position) < 10.0
 	_check(origin_ok, "弩箭从弩炮设备位置发射（不是基地中心）")
 	await _step_frames(90, 12.0)
 	_check(p1.base_hp == hp_before - 30, "瞄准正确时弩箭命中造成 30 伤害（%d → %d）" % [hp_before, p1.base_hp])
+	_check(rig1.vibration_count > 0, "手柄玩家受击时手柄震动")
+	_check(rig0.vibration_count == 0, "键鼠玩家受击不触发手柄震动")
 
-	# 错误方位瞄准 → 落空、不造成伤害
+	# 错误方位瞄准 → 落空、不造成伤害（重新打开面板并重新瞄准）
 	p0.cooldown = 0.0
+	game.open_aim_panel(0)
 	p0.aim_bearing = fposmod(p0.aim_bearing + 90.0, 360.0)
 	var hp_miss: int = p1.base_hp
 	game.fire_ballista_aimed(0)
+	_check(p0.cooldown >= 9.9, "落空射击同样进入装填")
 	await _step_frames(90, 12.0)
 	_check(p1.base_hp == hp_miss, "水平方位偏差过大时弩箭落空（无伤害）")
 
@@ -831,6 +866,63 @@ func _test_four_player_hud() -> void:
 		_check(vp_rect.encloses(hud0._panel_title.get_global_rect()), "4 人分屏瞄准面板标题可见")
 	if hud0._aim_preview:
 		_check(vp_rect.encloses(hud0._aim_preview.get_global_rect()), "4 人分屏弹道预览位于视口内")
+	root.remove_child(game)
+	game.queue_free()
+	await process_frame
+	Session.reset()
+
+
+# ---------------------------------------------------------------- 五阶段：矿场采集
+
+func _test_phase5_gathering() -> void:
+	print("-- phase5 mine gathering --")
+	Session.setup_debug(2)
+	var game = load("res://scenes/game.tscn").instantiate()
+	root.add_child(game)
+	await process_frame
+	await process_frame
+	var p0: PlayerState = game.players[0]
+	for w in p0.workers:
+		if is_instance_valid(w):
+			w.stop()
+	var ore: ResourceNode = null
+	var tree: ResourceNode = null
+	for node in p0.island.resource_nodes:
+		if not is_instance_valid(node):
+			continue
+		if node.res_type != GameConst.RES_WOOD and node.subsurface and ore == null:
+			ore = node
+		if node.res_type == GameConst.RES_WOOD and tree == null:
+			tree = node
+	_check(ore != null and ore.subsurface, "找到矿场内部矿脉")
+	_check(ore != null and ore.visual_root == null and ore.get_child_count() == 0, "矿脉没有地表模型（不裸露）")
+	_check(tree != null and tree.visual_root != null, "树木仍有地表模型")
+	var w: Worker = p0.workers[0]
+	_check(w._gather_time_for(tree) == GameConst.GATHER_TIME, "树木采集耗时 %.1f 秒" % GameConst.GATHER_TIME)
+	_check(w._gather_time_for(ore) == GameConst.MINE_GATHER_TIME, "矿场内部采集耗时 %.1f 秒" % GameConst.MINE_GATHER_TIME)
+	var iron0: int = p0.get_resource("iron")
+	var copper0: int = p0.get_resource("copper")
+	w.assign(ore)
+	var saw_hidden := false
+	var got_both := false
+	for i in range(140):
+		if is_instance_valid(w):
+			w._process(0.1)
+			if not w.visible:
+				saw_hidden = true
+		if p0.get_resource("iron") > iron0 and p0.get_resource("copper") > copper0:
+			got_both = true
+			break
+	_check(saw_hidden, "NPC 进入矿场后暂时隐藏（玩家不可见）")
+	_check(got_both, "矿场内部同时采集铁和铜（以及未来矿物）")
+	var emerged := false
+	for i in range(40):
+		if is_instance_valid(w):
+			w._process(0.1)
+			if w.visible:
+				emerged = true
+				break
+	_check(emerged, "采集后 NPC 离开矿场重新可见")
 	root.remove_child(game)
 	game.queue_free()
 	await process_frame

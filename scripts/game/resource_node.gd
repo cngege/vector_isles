@@ -1,6 +1,7 @@
 class_name ResourceNode
 extends Node3D
-## 可采集资源：树（木头）/ 铁矿 / 铜矿。采集耗尽后进入刷新倒计时，到点重新长出。
+## 可采集资源：树（木头，地表）/ 铁矿 / 铜矿（五阶段起位于矿场内部，玩家不可见）。
+## 采集耗尽后进入刷新倒计时，到点重新长出。
 
 var res_type := GameConst.RES_WOOD
 var amount := 30
@@ -9,12 +10,15 @@ var visual_root: Node3D = null
 var depleted := false
 var respawn_timer := 0.0
 var island: Island = null
+## true = 矿场内部矿脉：不生成地表模型，NPC 进入矿场后采集
+var subsurface := false
 
 
-func setup(type: int, total: int) -> void:
+func setup(type: int, total: int, p_subsurface: bool = false) -> void:
 	res_type = type
 	amount = total
 	max_amount = total
+	subsurface = p_subsurface
 	set_process(false)
 
 

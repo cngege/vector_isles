@@ -107,7 +107,7 @@ class RadarView:
 		return Color(1.0, 0.8, 0.3)
 
 
-## 弩炮瞄准面板内的弹道可视化：侧视图显示发射点、抛物线、落点、目标与容差带。
+## 弩炮瞄准面板内的弹道可视化：上方俯视图显示水平方位偏差，下方侧视图显示抛物线/射程。
 class AimPreview:
 	extends Control
 	var hud = null
@@ -121,59 +121,90 @@ class AimPreview:
 		if s.x < 40.0 or s.y < 40.0:
 			return
 		draw_rect(Rect2(Vector2.ZERO, s), Color(0.02, 0.05, 0.09, 0.8))
-		var ground: float = s.y * 0.82
-		var top: float = 14.0
+		var font: Font = get_theme_default_font()
+		var top_h: float = maxf(64.0, s.y * 0.44)
+		var side_top: float = top_h + 6.0
+		var ground: float = s.y - 16.0
+		var side_plot_top: float = side_top + 8.0
+		# ---- 俯视图：水平方位偏差可视化 ----
+		draw_rect(Rect2(Vector2(0, 0), Vector2(s.x, top_h)), Color(0.015, 0.04, 0.07, 0.9))
+		if hud == null:
+			return
+		var plot: Dictionary = hud.aim_plot_data()
+		if plot.is_empty():
+			draw_string(font, Vector2(32.0, top_h - 18.0), "no target", HORIZONTAL_ALIGNMENT_LEFT, -1.0, 13, Color(0.85, 0.6, 0.35))
+			return
+		var dist: float = float(plot["dist"])
+		var range_now: float = float(plot["range"])
+		var apex: float = maxf(float(plot["apex"]), 1.0)
+		var bearing_diff: float = float(plot["bearing_diff"])
+		var hit: bool = bool(plot["hit"])
+		var cx: float = s.x * 0.5
+		var cy: float = top_h * 0.80
+		var top_scale: float = minf(s.x * 0.42, top_h * 0.72) / maxf(maxf(dist, range_now) * 1.15, 1.0)
+		var tol_rad: float = deg_to_rad(GameConst.BALLISTA_HIT_ANGLE_TOL)
+		var diff_rad: float = deg_to_rad(bearing_diff)
+		var max_len: float = maxf(dist, range_now) * top_scale * 1.15
+		# 目标方向固定朝上；瞄准方向按水平偏差旋转；中间为 ±容差锥
+		var wedge := PackedVector2Array([Vector2(cx, cy)])
+		for k in range(11):
+			var a: float = -PI * 0.5 - tol_rad + 2.0 * tol_rad * float(k) / 10.0
+			wedge.append(Vector2(cx + cos(a) * max_len, cy + sin(a) * max_len))
+		draw_colored_polygon(wedge, Color(0.3, 1.0, 0.5, 0.10))
+		var target_point := Vector2(cx, cy - dist * top_scale)
+		draw_line(Vector2(cx, cy - max_len), Vector2(cx, cy), Color(1.0, 0.62, 0.35, 0.45), 1.0)
+		draw_circle(target_point, 5.0, Color(1.0, 0.62, 0.35))
+		var aim_dir := Vector2(sin(diff_rad), -cos(diff_rad))
+		var land_point := Vector2(cx, cy) + aim_dir * range_now * top_scale
+		draw_line(Vector2(cx, cy), land_point, Color(0.4, 0.9, 1.0, 0.95), 2.0)
+		draw_line(Vector2(cx, cy), Vector2(cx, cy - range_now * top_scale), Color(0.5, 0.8, 1.0, 0.35), 1.0)
+		draw_circle(land_point, 4.5, Color(0.4, 0.9, 1.0))
+		draw_circle(Vector2(cx, cy), 3.0, Color(0.9, 0.95, 1.0))
+		var arc_r: float = minf(max_len * 0.55, minf(s.x, top_h) * 0.32)
+		if absf(diff_rad) > 0.001:
+			var a0: float = -PI * 0.5
+			var a1: float = a0 + diff_rad
+			draw_arc(Vector2(cx, cy), arc_r, minf(a0, a1), maxf(a0, a1), 18, Color(1.0, 0.75, 0.5, 0.9), 1.5)
+			draw_line(Vector2(cx, cy), Vector2(cx + sin(diff_rad) * arc_r, cy - cos(diff_rad) * arc_r), Color(1.0, 0.75, 0.5, 0.9), 1.2)
+		draw_string(font, Vector2(10.0, 16.0), "TOP VIEW", HORIZONTAL_ALIGNMENT_LEFT, -1.0, 11, Color(0.6, 0.78, 0.9, 0.9))
+		draw_string(font, Vector2(10.0, 32.0), "bearing %d deg" % int(round(bearing_diff)), HORIZONTAL_ALIGNMENT_LEFT, -1.0, 12, Color(1.0, 0.78, 0.45))
+		draw_string(font, Vector2(s.x - 96.0, 16.0), "dist %d" % int(round(dist)), HORIZONTAL_ALIGNMENT_LEFT, -1.0, 11, Color(0.75, 0.85, 0.95))
+		draw_line(Vector2(0, top_h), Vector2(s.x, top_h), Color(0.4, 0.55, 0.7, 0.7), 1.0)
+		# ---- 侧视图：高度与射程 ----
 		var left: float = 32.0
 		var right: float = s.x - 16.0
 		draw_line(Vector2(left, ground), Vector2(right, ground), Color(0.55, 0.72, 0.85, 0.9), 1.5)
 		for k in range(1, 5):
 			var gx: float = left + (right - left) * float(k) / 5.0
 			draw_line(Vector2(gx, ground - 3.0), Vector2(gx, ground + 3.0), Color(0.5, 0.65, 0.8, 0.5), 1.0)
-		if hud == null:
-			return
-		var plot: Dictionary = hud.aim_plot_data()
-		var font: Font = get_theme_default_font()
-		if plot.is_empty():
-			draw_string(font, Vector2(left, ground - 18.0), "no target", HORIZONTAL_ALIGNMENT_LEFT, -1.0, 13, Color(0.85, 0.6, 0.35))
-			return
-		var dist: float = float(plot["dist"])
-		var range_now: float = float(plot["range"])
-		var apex: float = maxf(float(plot["apex"]), 1.0)
 		var max_x: float = maxf(dist, range_now) * 1.15 + 12.0
 		var map_x := func(v: float) -> float:
 			return left + clampf(v / max_x, 0.0, 1.0) * (right - left)
-		# 命中容差带
 		var band_l: float = map_x.call(clampf(dist - GameConst.BALLISTA_HIT_RANGE_TOL, 0.0, max_x))
 		var band_r: float = map_x.call(clampf(dist + GameConst.BALLISTA_HIT_RANGE_TOL, 0.0, max_x))
-		draw_rect(Rect2(Vector2(band_l, top), Vector2(maxf(2.0, band_r - band_l), ground - top)), Color(0.3, 1.0, 0.5, 0.12))
-		# 目标位置竖线
+		draw_rect(Rect2(Vector2(band_l, side_plot_top), Vector2(maxf(2.0, band_r - band_l), ground - side_plot_top)), Color(0.3, 1.0, 0.5, 0.10))
 		var tx: float = map_x.call(dist)
-		draw_dashed_line(Vector2(tx, top), Vector2(tx, ground), Color(1.0, 0.62, 0.35, 0.95), 1.5, 5.0)
+		draw_dashed_line(Vector2(tx, side_plot_top), Vector2(tx, ground), Color(1.0, 0.62, 0.35, 0.95), 1.5, 5.0)
 		draw_circle(Vector2(tx, ground - 4.0), 4.0, Color(1.0, 0.62, 0.35))
-		# 抛物线
-		var hit: bool = bool(plot["hit"])
 		var col: Color = Color(0.35, 1.0, 0.55) if hit else Color(0.4, 0.85, 1.0)
 		var pts := PackedVector2Array()
-		for k in range(48):
-			var t: float = float(k) / 47.0
+		for k in range(40):
+			var t: float = float(k) / 39.0
 			var x: float = t * range_now
 			var h: float = 4.0 * apex * t * (1.0 - t)
-			var py: float = ground - (h / apex) * (ground - top - 14.0)
+			var py: float = ground - (h / apex) * maxf(ground - side_plot_top - 10.0, 8.0)
 			pts.append(Vector2(map_x.call(x), py))
 		if pts.size() > 1:
-			draw_polyline(pts, col, 2.5, true)
-		# 发射点（弩炮）
-		draw_colored_polygon(PackedVector2Array([Vector2(left - 6.0, ground), Vector2(left + 6.0, ground), Vector2(left, ground - 14.0)]), Color(0.9, 0.75, 0.4))
-		# 落点
+			draw_polyline(pts, col, 2.2, true)
+		draw_colored_polygon(PackedVector2Array([Vector2(left - 6.0, ground), Vector2(left + 6.0, ground), Vector2(left, ground - 12.0)]), Color(0.9, 0.75, 0.4))
 		draw_circle(Vector2(map_x.call(range_now), ground), 4.5, col)
-		# 可命中标记
+		draw_string(font, Vector2(10.0, side_top + 14.0), "SIDE", HORIZONTAL_ALIGNMENT_LEFT, -1.0, 11, Color(0.6, 0.78, 0.9, 0.9))
+		draw_string(font, Vector2(left, s.y - 3.0), "0", HORIZONTAL_ALIGNMENT_LEFT, -1.0, 10, Color(0.7, 0.8, 0.9, 0.8))
+		draw_string(font, Vector2(right - 44.0, s.y - 3.0), "%d m" % int(round(max_x)), HORIZONTAL_ALIGNMENT_LEFT, -1.0, 10, Color(0.7, 0.8, 0.9, 0.8))
 		if hit:
-			var c: Vector2 = Vector2(tx, ground - 22.0)
+			var c: Vector2 = Vector2(tx, ground - 18.0)
 			draw_line(c + Vector2(-6, 0), c + Vector2(-1, 6), Color(0.4, 1, 0.5), 2.0)
 			draw_line(c + Vector2(-1, 6), c + Vector2(8, -7), Color(0.4, 1, 0.5), 2.0)
-		draw_string(font, Vector2(left, s.y - 3.0), "0", HORIZONTAL_ALIGNMENT_LEFT, -1.0, 11, Color(0.7, 0.8, 0.9, 0.8))
-		draw_string(font, Vector2(right - 44.0, s.y - 3.0), "%d m" % int(round(max_x)), HORIZONTAL_ALIGNMENT_LEFT, -1.0, 11, Color(0.7, 0.8, 0.9, 0.8))
-		draw_string(font, Vector2(tx + 4.0, top + 12.0), "T %d" % int(round(dist)), HORIZONTAL_ALIGNMENT_LEFT, -1.0, 11, Color(1.0, 0.75, 0.5))
 
 
 func setup(p_state: PlayerState, p_index: int) -> void:
@@ -227,7 +258,7 @@ func _apply_compact() -> void:
 		_panel.offset_top = -hh
 		_panel.offset_bottom = hh
 	if _aim_preview != null and is_instance_valid(_aim_preview):
-		_aim_preview.custom_minimum_size = Vector2(0, 118 if compact else 168)
+		_aim_preview.custom_minimum_size = Vector2(0, 150 if compact else 220)
 	if _title:
 		_title.add_theme_font_size_override("font_size", 16 if compact else 19)
 	if _res:
@@ -474,7 +505,7 @@ func _rebuild_panel() -> void:
 	if _panel_mode == PANEL_AIM:
 		var preview := AimPreview.new()
 		preview.hud = self
-		preview.custom_minimum_size = Vector2(0, 118 if _compact else 168)
+		preview.custom_minimum_size = Vector2(0, 150 if _compact else 220)
 		preview.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		preview.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		_panel_vbox.add_child(preview)
@@ -582,7 +613,7 @@ func _aim_row_text(i: int) -> String:
 		0:
 			return "水平方位：%d°" % int(round(state.aim_bearing))
 		1:
-			return "垂直仰角：%d°（理论射程 %d）" % [int(round(state.aim_elevation)), int(round(range_now))]
+			return "垂直仰角：%d°（理论射程 %d）  每箭 %s" % [int(round(state.aim_elevation)), int(round(range_now)), state.cost_text(GameConst.BALLISTA_BOLT_COST)]
 		2:
 			return "目标：%s   距离 %d   目标方位 %d°   偏差 %d°" % [target.display_name, int(round(dist)), int(round(target_bearing)), int(round(bearing_diff))]
 		_:
@@ -792,7 +823,7 @@ func _refresh_top() -> void:
 		_info.text = "   ".join(parts)
 	if _weapon:
 		var cd_text := ("%.1f 秒" % state.cooldown) if state.cooldown > 0.0 else "就绪"
-		_weapon.text = "弩炮 Lv.%d（伤害 %d）  冷却 %s" % [state.ballista_level, state.ballista_damage(), cd_text]
+		_weapon.text = "弩炮 Lv.%d（伤害 %d）  装填 %s" % [state.ballista_level, state.ballista_damage(), cd_text]
 	if _target:
 		_target.text = "目标：%s" % (state.target_display if state.target_display != "" else "未选择（%s 切换）" % key_name("cycle"))
 	if _hint and not _compact:

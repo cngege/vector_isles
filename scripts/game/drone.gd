@@ -177,7 +177,7 @@ func scan_grid() -> Array:
 				var lab_world: Vector3 = center + GameConst.LAB_OFFSET
 				_paint_world(cells, lab_world, 200 + p.index)
 			for w in p.workers:
-				if is_instance_valid(w):
+				if is_instance_valid(w) and w.visible:
 					_paint_world(cells, w.global_position, 300 + p.index)
 	return cells
 

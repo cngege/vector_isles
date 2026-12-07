@@ -458,7 +458,10 @@ func order_gather(index: int, point: Vector3) -> void:
 	for w in st.workers:
 		if is_instance_valid(w):
 			w.assign(best)
-	rigs[index].hud.flash_hint("NPC 前往采集：%s" % GameConst.resource_name(best.res_type))
+	if best.subsurface:
+		rigs[index].hud.flash_hint("NPC 进入矿场内部采集（同时采集铁/铜等矿物）")
+	else:
+		rigs[index].hud.flash_hint("NPC 前往采集：%s" % GameConst.resource_name(best.res_type))
 
 
 func order_gather_nearest(index: int, res_type: int) -> void:
@@ -557,12 +560,16 @@ func fire_ballista_aimed(index: int) -> void:
 		_hint(index, "需要弩炮：按 Q 建造（需先研究弩炮图纸）", "需要弩炮：在作战面板（RB）建造（需先研究弩炮图纸）")
 		return
 	if st.cooldown > 0.0:
-		rigs[index].hud.flash_hint("弩炮冷却中：%.1f 秒" % st.cooldown)
+		rigs[index].hud.flash_hint("弩炮装填中：%.1f 秒（每箭需重新瞄准）" % st.cooldown)
 		return
 	var target := _resolve_target(st)
 	if target == null:
 		rigs[index].hud.flash_hint("没有可攻击的目标")
 		return
+	if not st.can_afford(GameConst.BALLISTA_BOLT_COST):
+		rigs[index].hud.flash_hint("弩箭不足：每箭需要 %s" % st.cost_text(GameConst.BALLISTA_BOLT_COST))
+		return
+	st.spend(GameConst.BALLISTA_BOLT_COST)
 	# 从弩炮设备位置发射（修复：不再从基地中心飞出）
 	var from: Vector3 = _ballista_origin(st) + Vector3(0.0, 5.5, 0.0)
 	var to_target: Vector3 = target.island.base_node.global_position - from
@@ -581,8 +588,10 @@ func fire_ballista_aimed(index: int) -> void:
 	var layers := Visibility.layers_for_players([index, target.index])
 	var arc := clampf(sin(deg_to_rad(st.aim_elevation)) * range_now * 0.45, 6.0, 70.0)
 	var duration := clampf(1.4 + range_now / 160.0, 1.4, 3.4)
-	st.cooldown = GameConst.BALLISTA_FIRE_COOLDOWN
+	st.cooldown = GameConst.BALLISTA_RELOAD_TIME
 	st.emit_changed()
+	# 五阶段：发射后关闭瞄准面板，装填期间需要重新打开并重新瞄准
+	rigs[index].hud.close_panel()
 	var shot_color := st.color if hit else Color(0.45, 0.7, 1.0)
 	var projectile := Projectile.new()
 	projectile.attacker_index = index
@@ -596,6 +605,7 @@ func fire_ballista_aimed(index: int) -> void:
 		st.damage_dealt += damage
 		rigs[target.index].hud.flash_hit()
 		rigs[target.index].add_shake(0.35)
+		rigs[target.index].vibrate_hit()
 		rigs[index].add_shake(0.1)
 		_spawn_damage_text(target.island.base_node.global_position, damage, st.color, layers)
 		rigs[target.index].hud.flash_hint("遭受%s弩炮攻击 -%d" % [st.display_name, damage])
@@ -604,9 +614,9 @@ func fire_ballista_aimed(index: int) -> void:
 	add_child(projectile)
 	projectiles.append(projectile)
 	if hit:
-		rigs[index].hud.flash_hint("弩炮发射 → %s（方位 %d° / 仰角 %d°）" % [target.display_name, int(round(st.aim_bearing)), int(round(st.aim_elevation))])
+		rigs[index].hud.flash_hint("弩炮发射 → %s（装填 %.0f 秒，需重新瞄准）" % [target.display_name, GameConst.BALLISTA_RELOAD_TIME])
 	else:
-		rigs[index].hud.flash_hint("弩炮发射（落空，方位偏差 %d°）" % int(round(bearing_diff)))
+		rigs[index].hud.flash_hint("弩炮发射（落空，装填 %.0f 秒）" % GameConst.BALLISTA_RELOAD_TIME)
 
 
 func cycle_target(index: int) -> void:
@@ -970,6 +980,7 @@ func _apply_bomb(attacker: PlayerState, target: PlayerState, kind: String, node:
 				attacker.damage_dealt += GameConst.DRONE_BOMB_DAMAGE
 			rigs[target.index].hud.flash_hit()
 			rigs[target.index].add_shake(0.45)
+			rigs[target.index].vibrate_hit()
 			_spawn_damage_text(target.island.base_node.global_position, GameConst.DRONE_BOMB_DAMAGE, Color(1.0, 0.72, 0.3), Visibility.PUBLIC_LAYER)
 			rigs[target.index].hud.flash_hint("遭受无人机航弹 -%d" % GameConst.DRONE_BOMB_DAMAGE)
 		"lab":
@@ -978,11 +989,13 @@ func _apply_bomb(attacker: PlayerState, target: PlayerState, kind: String, node:
 				attacker.damage_dealt += 60
 			rigs[target.index].hud.flash_hit()
 			rigs[target.index].add_shake(0.4)
+			rigs[target.index].vibrate_hit()
 			_spawn_damage_text(target.island.base_node.global_position + Vector3(0, 2, 0), 60, Color(1.0, 0.72, 0.3), Visibility.PUBLIC_LAYER)
 			rigs[target.index].hud.flash_hint("研究所被无人机摧毁！")
 		"npc":
 			if attacker != null:
 				attacker.damage_dealt += 30
+			rigs[target.index].vibrate_hit()
 			var npc: Node = node if node != null and is_instance_valid(node) else null
 			if npc == null:
 				for w in target.workers:

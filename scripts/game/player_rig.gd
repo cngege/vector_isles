@@ -23,6 +23,8 @@ var cursor_node: Node3D = null
 var _cursor_time := 0.0
 var _shake_time := 0.0
 var _shake_strength := 0.0
+## 五阶段：手柄受击震动次数（用于测试/统计；键鼠玩家不增加）
+var vibration_count := 0
 
 
 func setup(p_state: PlayerState, p_camera: Camera3D, p_hud: PlayerHUD, p_container: SubViewportContainer, center: Vector3, p_island_radius: float, p_game: Node) -> void:
@@ -197,6 +199,14 @@ func add_zoom(dz: float) -> void:
 func add_shake(strength: float) -> void:
 	_shake_strength = maxf(_shake_strength, strength)
 	_shake_time = maxf(_shake_time, 0.32)
+
+
+## 五阶段：受击时若该玩家使用手柄，则手柄短震动一下
+func vibrate_hit() -> void:
+	if input == null or not input.is_gamepad():
+		return
+	vibration_count += 1
+	Input.start_joy_vibration(state.joy_device, 0.45, 0.85, 0.28)
 
 
 func ground_at(local: Vector2) -> Vector3:

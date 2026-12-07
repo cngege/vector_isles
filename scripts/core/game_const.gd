@@ -29,20 +29,25 @@ const RES_COPPER := 2
 const BASE_HP := 600
 const LOW_HP_RATIO := 0.3
 
-## 采集 / NPC（三阶段：NPC 每 3 分钟刷新一名；采集速度略快）
+## 采集 / NPC（三阶段：NPC 每 3 分钟刷新一名；五阶段：树木/矿物采集变慢，矿物转入矿场内部）
 const WORKER_COUNT := 2
 const NPC_MAX := 6
 const NPC_SPAWN_INTERVAL := 180.0
-const GATHER_TIME := 0.8
+const GATHER_TIME := 1.2
+const MINE_GATHER_TIME := 2.2
+const MINE_TRIP_AMOUNT := 4
+const MINE_EXIT_TIME := 1.2
 const TRIP_AMOUNT := 10
 const WORKER_SPEED := 5.0
 const TREE_AMOUNT := 30
 const ORE_AMOUNT := 40
 const RESOURCE_RESPAWN_TIME := 20.0
 
-## 弩炮（二阶段：伤害减半；需先研究；三阶段：手动调整水平/垂直瞄准）
+## 弩炮（二阶段：伤害减半；三阶段：手动调整水平/垂直瞄准；五阶段：装填 10 秒 + 每箭消耗资源）
 const BALLISTA_DAMAGE_PER_LEVEL := 30
-const BALLISTA_FIRE_COOLDOWN := 3.0
+const BALLISTA_RELOAD_TIME := 10.0
+const BALLISTA_FIRE_COOLDOWN := BALLISTA_RELOAD_TIME
+const BALLISTA_BOLT_COST := {"wood": 10, "iron": 5, "copper": 1}
 const BALLISTA_MAX_LEVEL := 2
 const BALLISTA_COSTS: Array = [
 	{"wood": 25, "iron": 15, "copper": 10},

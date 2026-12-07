@@ -3,7 +3,6 @@
 
 # 导出构建（不入库；可用 `godot --export-release` 重新生成）
 exe/
-xe/
 *.exe
 *.pck
 *.zip

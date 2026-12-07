@@ -13,3 +13,5 @@ func _ready() -> void:
 	p0.add_resource("copper", 300)
 	game.build_ballista(0)
 	game.open_aim_panel(0)
+	# 展示水平偏差在可视化中的表现（俯视图瞄准线偏离目标 8°）
+	game.adjust_aim(0, 4.0, 0.0)

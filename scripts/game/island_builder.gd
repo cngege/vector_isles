@@ -35,16 +35,15 @@ static func build(index: int, center: Vector3, radius: float, rng: RandomNumberG
 		local = _clamp_to_island(local, radius * 0.82, 10.0)
 		island.resource_nodes.append(_add_tree(island, local, rng))
 
+	# 五阶段：铁/铜等矿物不再裸露地表，作为矿场内部矿脉（subsurface，无地表模型）
 	var iron_count: int = rng.randi_range(2, 3)
 	for i in range(iron_count):
-		var local := mine_pos + Vector3(rng.randf_range(-5.5, 5.5), 0.0, rng.randf_range(-5.5, 5.5))
-		local = _clamp_to_island(local, radius * 0.82, 10.0)
+		var local := mine_pos + Vector3(rng.randf_range(-1.6, 1.6), 0.0, rng.randf_range(-1.6, 1.6))
 		island.resource_nodes.append(_add_ore(island, local, GameConst.RES_IRON, rng))
 
 	var copper_count: int = rng.randi_range(2, 3)
 	for i in range(copper_count):
-		var local := mine_pos + Vector3(rng.randf_range(-5.5, 5.5), 0.0, rng.randf_range(-5.5, 5.5))
-		local = _clamp_to_island(local, radius * 0.82, 10.0)
+		var local := mine_pos + Vector3(rng.randf_range(-1.6, 1.6), 0.0, rng.randf_range(-1.6, 1.6))
 		island.resource_nodes.append(_add_ore(island, local, GameConst.RES_COPPER, rng))
 
 	Visibility.apply_layers(island, layer_mask)
@@ -159,24 +158,12 @@ static func _add_tree(island: Island, local: Vector3, rng: RandomNumberGenerator
 	return node
 
 
-static func _add_ore(island: Island, local: Vector3, res_type: int, rng: RandomNumberGenerator) -> ResourceNode:
+static func _add_ore(island: Island, local: Vector3, res_type: int, _rng: RandomNumberGenerator) -> ResourceNode:
 	var node := ResourceNode.new()
-	node.setup(res_type, GameConst.ORE_AMOUNT)
+	node.setup(res_type, GameConst.ORE_AMOUNT, true)
 	node.island = island
 	node.position = local
-	var visual := Node3D.new()
-	visual.name = "Visual"
-	node.add_child(visual)
-	var color: Color = Color(0.52, 0.56, 0.62) if res_type == GameConst.RES_IRON else Color(0.75, 0.45, 0.2)
-	for i in range(4):
-		var size: float = rng.randf_range(0.5, 0.95)
-		var p := Vector3(rng.randf_range(-0.8, 0.8), size * 0.5, rng.randf_range(-0.8, 0.8))
-		var rock := MeshKit.box(visual, Vector3(size, size, size), p, color, Vector3(rng.randf_range(0, 40), rng.randf_range(0, 40), rng.randf_range(0, 40)))
-		var mat := rock.material_override as StandardMaterial3D
-		if mat:
-			mat.metallic = 0.7
-			mat.roughness = 0.35
-	node.visual_root = visual
+	# 矿脉位于矿场内部：无地表模型，玩家不可见；NPC 进入矿场后采集
 	Visibility.apply_layers(node, island.layer_mask)
 	island.add_child(node)
 	return node
