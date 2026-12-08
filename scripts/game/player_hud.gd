@@ -9,11 +9,7 @@ var game: Node = null
 
 var _title: Label = null
 var _top_panel: PanelContainer = null
-var _res: Label = null
 var _hp: ProgressBar = null
-var _info: Label = null
-var _weapon: Label = null
-var _target: Label = null
 var _flash: Label = null
 var _hint: Label = null
 
@@ -253,7 +249,7 @@ func _apply_compact() -> void:
 	if _hint:
 		_hint.visible = not compact
 	if _top_panel:
-		_top_panel.custom_minimum_size = Vector2(330 if compact else 392, 0)
+		_top_panel.custom_minimum_size = Vector2(260 if compact else 300, 0)
 	if _panel:
 		var hw: float = 240.0 if compact else 290.0
 		var hh: float = 185.0 if compact else 250.0
@@ -265,14 +261,6 @@ func _apply_compact() -> void:
 		_aim_preview.custom_minimum_size = Vector2(0, 150 if compact else 220)
 	if _title:
 		_title.add_theme_font_size_override("font_size", 16 if compact else 19)
-	if _res:
-		_res.add_theme_font_size_override("font_size", 16 if compact else 19)
-	if _info:
-		_info.add_theme_font_size_override("font_size", 11 if compact else 14)
-	if _weapon:
-		_weapon.add_theme_font_size_override("font_size", 11 if compact else 14)
-	if _target:
-		_target.add_theme_font_size_override("font_size", 11 if compact else 14)
 	if _flash:
 		_flash.add_theme_font_size_override("font_size", 11 if compact else 14)
 	for row in _panel_rows:
@@ -327,7 +315,7 @@ func _build_top() -> void:
 	var top := PanelContainer.new()
 	top.add_theme_stylebox_override("panel", _panel_style(Color(0.248524, 0.244588, 0.335179, 0.94)))
 	top.position = Vector2(12, 12)
-	top.custom_minimum_size = Vector2(392, 0)
+	top.custom_minimum_size = Vector2(300, 0)
 	top.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(top)
 	_top_panel = top
@@ -343,36 +331,47 @@ func _build_top() -> void:
 	vb.add_theme_constant_override("separation", 3)
 	margin.add_child(vb)
 
+	# 默认只保留：岛名（颜色=玩家色）+ 血条；其余状态合并进「我的物资」面板。
 	_title = Label.new()
 	_title.add_theme_font_size_override("font_size", 19)
 	vb.add_child(_title)
-	_res = Label.new()
-	_res.add_theme_font_size_override("font_size", 19)
-	vb.add_child(_res)
 	_hp = ProgressBar.new()
 	_hp.max_value = float(GameConst.BASE_HP)
 	_hp.show_percentage = false
 	_hp.custom_minimum_size = Vector2(0, 12)
 	vb.add_child(_hp)
-	_info = Label.new()
-	_info.add_theme_font_size_override("font_size", 14)
-	vb.add_child(_info)
-	_weapon = Label.new()
-	_weapon.add_theme_font_size_override("font_size", 14)
-	vb.add_child(_weapon)
-	_target = Label.new()
-	_target.add_theme_font_size_override("font_size", 14)
-	vb.add_child(_target)
+
+	# 短暂反馈与操作提示移到顶部信息面板之外，避免左上角信息过载。
 	_flash = Label.new()
 	_flash.add_theme_font_size_override("font_size", 14)
 	_flash.add_theme_color_override("font_color", Color(1.0, 0.88, 0.55))
-	vb.add_child(_flash)
+	_flash.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_flash.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_flash.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_flash.anchor_left = 0.0
+	_flash.anchor_right = 1.0
+	_flash.anchor_top = 1.0
+	_flash.anchor_bottom = 1.0
+	_flash.offset_left = 12.0
+	_flash.offset_right = -12.0
+	_flash.offset_top = -58.0
+	_flash.offset_bottom = -36.0
+	add_child(_flash)
 	_hint = Label.new()
 	_hint.add_theme_font_size_override("font_size", 11)
 	_hint.add_theme_color_override("font_color", Color(0.82, 0.92, 0.87, 0.95))
 	_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hint.anchor_left = 0.0
+	_hint.anchor_right = 1.0
+	_hint.anchor_top = 1.0
+	_hint.anchor_bottom = 1.0
+	_hint.offset_left = 12.0
+	_hint.offset_right = -12.0
+	_hint.offset_top = -112.0
+	_hint.offset_bottom = -64.0
 	_hint.text = _hint_text()
-	vb.add_child(_hint)
+	add_child(_hint)
 
 
 func _build_panel() -> void:
@@ -480,6 +479,10 @@ func _update_top_visibility() -> void:
 	if _top_panel:
 		var hide_for_aim: bool = _compact and _panel != null and _panel.visible and _panel_mode == PANEL_AIM
 		_top_panel.visible = not _spectator_mode and not hide_for_aim
+	if _hint:
+		_hint.visible = not _spectator_mode and not _compact
+	if _flash:
+		_flash.visible = not _spectator_mode
 
 
 func nav(delta: int) -> void:
@@ -545,7 +548,7 @@ func _row_count(mode: String) -> int:
 		PANEL_PROGRAM:
 			return 4 + mini(program_blocks().size() + 1, GameConst.DRONE_PROGRAM_MAX_BLOCKS) + 3
 		_:
-			return 7
+			return 11
 
 
 func _refresh_panel() -> void:
@@ -760,15 +763,54 @@ func _resources_row_text(i: int) -> String:
 		0:
 			return "基地耐久：%d / %d" % [state.base_hp, GameConst.BASE_HP]
 		1:
-			if not state.lab_alive:
-				return "研究所：被摧毁（%d 秒后修复）" % ceili(state.lab_respawn_timer)
-			if state.current_research != "":
-				return "研究所：研究中 · %s" % String(GameConst.tech_def(state.current_research).get("name", ""))
-			return "研究所：就绪"
+			return "研究所：%s" % _research_line()
 		2:
-			return "弩炮：Lv.%d（伤害 %d）" % [state.ballista_level, state.ballista_damage()]
+			var cd_text := ("%.1f 秒" % state.cooldown) if state.cooldown > 0.0 else "就绪"
+			if state.ballista_level <= 0:
+				return "弩炮：未建造"
+			return "弩炮：Lv.%d（伤害 %d） · 装填 %s" % [state.ballista_level, state.ballista_damage(), cd_text]
+		3:
+			return "目标：%s" % (state.target_display if state.target_display != "" else "未选择（%s 切换）" % key_name("cycle"))
+		4:
+			return "NPC：%s · 下一名 %d 秒" % [state.npc_line(), ceili(state.npc_spawn_timer)]
+		5:
+			if not state.tech_done("sky_guard"):
+				return "苍穹：未研究"
+			if not state.tech_done("power_plant"):
+				return "苍穹：%s（无发电厂，不工作）" % state.aa_ammo_line()
+			return "苍穹：%s · 冷却 %.0f 秒" % [state.aa_ammo_line(), state.aa_cooldown_max()]
+		6:
+			var pp := "发电厂：未研究"
+			if state.power_plant_level > 0:
+				pp = "发电厂：Lv.%d（无人机生产 %.0f 秒）" % [state.power_plant_level, GameConst.drone_production_time_for_power(state.power_plant_level)]
+			return pp
+		7:
+			if state.drone != null and is_instance_valid(state.drone):
+				return "无人机：执行中（%s）" % _controller_label(state.drone.controller)
+			if state.drone_production_timer > 0.0:
+				if state.drone_production_stalled:
+					return "无人机：生产暂停（缺少木头）"
+				return "无人机：生产中 · 还需 %.0f 秒（木头 -1/秒）" % state.drone_production_timer
+			if state.drone_ready:
+				return "无人机：已生产，待挂弹/发射"
+			return "无人机：未生产"
 		_:
-			return "%s · 下一名 %d 秒" % [state.npc_line(), ceili(state.npc_spawn_timer)]
+			if state.drone_has_bomb:
+				return "挂载：航弹已挂载（伤害 %d）" % GameConst.DRONE_BOMB_DAMAGE
+			if state.drone_ready:
+				return "挂载：未挂载航弹"
+			return "无人机飞控：%s" % _controller_label(state.drone_controller)
+
+
+func _controller_label(controller: String) -> String:
+	match controller:
+		"auto":
+			return "自动（70% 飞丢）"
+		"remote":
+			return "远控（雷达）"
+		"programmable":
+			return "编程（积木）"
+	return "未选择"
 
 
 func _ops_row_text(i: int) -> String:
@@ -881,26 +923,11 @@ func _update_radar(delta: float) -> void:
 
 func _refresh_top() -> void:
 	if _title:
-		_title.text = "%s · %s" % [state.island_name, state.display_name]
+		# 左上角默认只显示岛名（字体颜色=玩家色）与血条，其他信息在「我的物资」面板。
+		_title.text = state.island_name
 		_title.add_theme_color_override("font_color", state.color)
-	if _res:
-		_res.text = state.resource_line()
 	if _hp:
 		_hp.value = float(state.base_hp)
-	if _info:
-		var parts: Array = [_research_line(), state.npc_line() + "（下一名 %d 秒）" % ceili(state.npc_spawn_timer)]
-		if state.tech_done("sky_guard"):
-			parts.append(state.aa_ammo_line())
-		if state.drone_ready:
-			parts.append("无人机待发")
-		elif state.drone != null and is_instance_valid(state.drone):
-			parts.append("无人机执行中")
-		_info.text = "   ".join(parts)
-	if _weapon:
-		var cd_text := ("%.1f 秒" % state.cooldown) if state.cooldown > 0.0 else "就绪"
-		_weapon.text = "弩炮 Lv.%d（伤害 %d）  装填 %s" % [state.ballista_level, state.ballista_damage(), cd_text]
-	if _target:
-		_target.text = "目标：%s" % (state.target_display if state.target_display != "" else "未选择（%s 切换）" % key_name("cycle"))
 	if _hint and not _compact:
 		var hint_text := _hint_text()
 		if _hint.text != hint_text:
@@ -909,11 +936,11 @@ func _refresh_top() -> void:
 
 func _research_line() -> String:
 	if not state.lab_alive:
-		return "研究所被毁 %ds" % ceili(state.lab_respawn_timer)
+		return "被摧毁（%d 秒后修复）" % ceili(state.lab_respawn_timer)
 	if state.current_research != "":
 		var def := GameConst.tech_def(state.current_research)
-		return "研究 %s %.0f%%" % [String(def.get("name", "")), state.research_progress_ratio() * 100.0]
-	return "研究所就绪"
+		return "研究中 · %s %.0f%%" % [String(def.get("name", "")), state.research_progress_ratio() * 100.0]
+	return "就绪"
 
 
 func _hint_text() -> String:

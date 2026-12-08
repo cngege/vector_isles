@@ -291,6 +291,13 @@ func _complete_drone_production(st: PlayerState) -> void:
 	st.emit_changed()
 
 
+func _count_labels(node: Node) -> int:
+	var total := 1 if node is Label else 0
+	for child in node.get_children():
+		total += _count_labels(child)
+	return total
+
+
 func _test_game_integration() -> void:
 	print("-- game integration --")
 	Session.setup_debug(2)
@@ -328,6 +335,18 @@ func _test_game_integration() -> void:
 	_check(rig0.input.is_gamepad() == false, "键鼠玩家输入源正确")
 	_check(rig0.hud.get_parent() is CanvasLayer, "HUD 位于玩家自己的分屏视口内")
 	_check(rig0.hud.theme != null, "HUD 使用统一卡通 UI 主题")
+	# 简化左上角信息面板：只保留岛名+血条；状态信息合并进「我的物资」
+	_check(rig0.hud._title.text == game.players[0].island_name, "左上角只显示岛名")
+	_check(_count_labels(rig0.hud._top_panel) == 1, "左上角面板只有岛名 Label（血条为 ProgressBar）")
+	_check(rig0.hud._flash.get_parent() == rig0.hud and rig0.hud._hint.get_parent() == rig0.hud, "提示/操作说明移出左上角信息面板")
+	rig0.hud.open_panel(PlayerHUD.PANEL_RESOURCES)
+	var res_text := ""
+	for row in range(rig0.hud._row_count(PlayerHUD.PANEL_RESOURCES)):
+		res_text += rig0.hud._row_text(PlayerHUD.PANEL_RESOURCES, row) + "\n"
+	_check(rig0.hud._panel_title.text == "我的物资", "物资面板标题")
+	for keyword in ["基地耐久", "研究所", "弩炮", "目标", "NPC", "苍穹", "发电厂", "无人机"]:
+		_check(res_text.find(keyword) >= 0, "我的物资包含%s信息" % keyword)
+	rig0.hud.close_panel()
 	var vp := (rig0.hud.get_parent() as CanvasLayer).get_parent()
 	_check(vp is SubViewport, "HUD 位于 SubViewport 内")
 	_check((vp as SubViewport).world_3d == game.get_world_3d(), "分屏共享同一 World3D")
