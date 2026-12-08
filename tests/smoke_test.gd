@@ -37,6 +37,7 @@ func _run() -> void:
 	await _test_phase4_nav()
 	await _test_four_player_hud()
 	await _test_phase5_gathering()
+	await _test_power_plant_and_production()
 	await _test_drone_programming()
 	await _test_game_over_gamepad_return()
 	if failures == 0:
@@ -125,6 +126,48 @@ func _test_island_and_resource_respawn() -> void:
 	_check(island.lumber_camp != null, "岛屿有林场")
 	_check(island.mine_camp != null, "岛屿有矿场")
 	_check(island.layer_mask == Visibility.island_layer(0), "岛屿使用独立渲染层")
+	# 八阶段：建筑之间不重叠（含尚未建造的生产线/苍穹/发电厂/弩炮预留位）
+	var min_clearance := INF
+	for i in range(island.building_sites.size()):
+		var a: Dictionary = island.building_sites[i]
+		for j in range(i + 1, island.building_sites.size()):
+			var b: Dictionary = island.building_sites[j]
+			var pa: Vector3 = a["pos"]
+			var pb: Vector3 = b["pos"]
+			var d: float = Vector2(pa.x - pb.x, pa.z - pb.z).length()
+			min_clearance = minf(min_clearance, d - float(a["radius"]) - float(b["radius"]))
+	_check(island.building_sites.size() >= 9, "岛屿记录全部建筑占位（%d 个）" % island.building_sites.size())
+	_check(min_clearance > -0.01, "建筑占位互不重叠（最小间隙 %.2f）" % min_clearance)
+	var trees_clear := true
+	for node in island.resource_nodes:
+		if not is_instance_valid(node) or node.res_type != GameConst.RES_WOOD:
+			continue
+		for s in island.building_sites:
+			var site: Dictionary = s
+			var sp: Vector3 = site["pos"]
+			if Vector2(node.position.x - sp.x, node.position.z - sp.z).length() < float(site["radius"]) + 0.5:
+				trees_clear = false
+	_check(trees_clear, "树木不生成在建筑占位内")
+	# 多种子检查布局稳定性
+	for layout_seed in [1, 2, 3, 4, 5]:
+		var rng2 := RandomNumberGenerator.new()
+		rng2.seed = layout_seed
+		var st2 := PlayerState.new()
+		root.add_child(st2)
+		var isl2 := IslandBuilder.build(0, Vector3.ZERO, 26.0, rng2, st2, Visibility.island_layer(0))
+		root.add_child(isl2)
+		var min2 := INF
+		for i in range(isl2.building_sites.size()):
+			var a2: Dictionary = isl2.building_sites[i]
+			for j in range(i + 1, isl2.building_sites.size()):
+				var b2: Dictionary = isl2.building_sites[j]
+				var pa2: Vector3 = a2["pos"]
+				var pb2: Vector3 = b2["pos"]
+				var d2: float = Vector2(pa2.x - pb2.x, pa2.z - pb2.z).length()
+				min2 = minf(min2, d2 - float(a2["radius"]) - float(b2["radius"]))
+		_check(min2 > -0.01, "种子 %d 建筑布局不重叠（最小间隙 %.2f）" % [layout_seed, min2])
+		isl2.queue_free()
+		st2.queue_free()
 	var wood := 0
 	var iron := 0
 	var copper := 0
@@ -157,13 +200,9 @@ func _test_island_and_resource_respawn() -> void:
 			tree = node
 			break
 	_check(tree != null, "找到树木")
-	tree.amount = 10
-	tree.consume(10)
-	_check(tree.depleted, "资源采集耗尽后进入刷新状态")
-	_check(tree.consume(10) == 0, "刷新前无法继续采集")
-	tree._process(GameConst.RESOURCE_RESPAWN_TIME + 0.1)
-	_check(tree.depleted == false, "刷新时间到后资源复活")
-	_check(tree.amount == tree.max_amount, "复活后资源量恢复")
+	_check(tree.infinite, "林场资源为无限可采（不会出现无矿可采）")
+	_check(tree.consume(10) == 10 and tree.is_harvestable(), "采集后树木仍可继续采集")
+	_check(tree.consume(10000) == 10000 and tree.is_harvestable() and not tree.depleted, "大量采集也不会耗尽林场")
 	root.remove_child(island)
 	island.queue_free()
 	root.remove_child(st)
@@ -342,11 +381,8 @@ func _test_game_integration() -> void:
 			break
 	_check(tree != null, "找到玩家岛上的树木")
 	if tree != null:
-		tree.amount = 5
-		tree.consume(10)
-		_check(tree.depleted, "场景内资源耗尽")
-		tree._process(GameConst.RESOURCE_RESPAWN_TIME + 0.1)
-		_check(not tree.depleted and tree.amount == tree.max_amount, "场景内资源定时刷新")
+		_check(tree.infinite, "场景内林场无限可采")
+		_check(tree.consume(10) == 10 and tree.is_harvestable(), "场景内采集后仍可继续采集")
 
 	# 弩炮需研究 + 伤害减半
 	var p1: PlayerState = game.players[1]
@@ -369,16 +405,23 @@ func _test_game_integration() -> void:
 	_check(plot.has("range") and plot.has("dist") and plot.has("hit") and plot.has("apex"), "弹道预览数据完整（射程/目标距离/命中/弧高）")
 	_check(float(plot["range"]) > 0.0, "弹道预览给出理论射程")
 	_check(ballista_node != null, "记录弩炮设备节点")
+	_check(absf(p0.ballista_aim_offset) >= GameConst.BALLISTA_AIM_OFFSET_MIN, "地图为发射者生成固定命中偏移（%.1f°）" % p0.ballista_aim_offset)
+	_check(not bool(plot["hit"]), "初始瞄准角不会直接命中（需要校准）")
 	# 水平偏差必须进入可视化数据（俯视图按 bearing_diff 旋转瞄准线）
-	game.adjust_aim(0, 4.0, 0.0)
+	game.adjust_aim(0, 16.0, 0.0)
 	var dev_plot: Dictionary = rig0.hud.aim_plot_data()
 	_check(absf(float(dev_plot["bearing_diff"])) > 1.0 and bool(dev_plot["hit"]) == false, "水平偏差反映到弹道预览数据")
 	game.open_aim_panel(0)  # 重新瞄准回目标方向
+	# 八阶段：固定命中角 = 目标方位 + 地图随机偏移；手动校准后才能命中
+	p0.aim_bearing = fposmod(float(plot["target_bearing"]) + p0.ballista_aim_offset, 360.0)
+	p0.aim_elevation = float(plot["suggested"])
+	_check(bool(rig0.hud.aim_plot_data()["hit"]), "校准到固定命中角后预览显示可命中")
 	var bolt_wood_before: int = p0.get_resource("wood")
 	var bolt_iron_before: int = p0.get_resource("iron")
 	var bolt_copper_before: int = p0.get_resource("copper")
 	game.fire_ballista_aimed(0)
 	_check(p0.cooldown >= 9.9, "弩炮发射后进入 10 秒装填（%.1f）" % p0.cooldown)
+	_check(p0.aim_reset and p0.aim_bearing == 0.0 and p0.aim_elevation == 45.0, "装填时弩炮当前角度重置")
 	_check(rig0.hud.is_panel_open() == false, "发射后关闭瞄准面板，必须重新瞄准")
 	_check(p0.get_resource("wood") == bolt_wood_before - int(GameConst.BALLISTA_BOLT_COST["wood"]), "每箭消耗木头 10")
 	_check(p0.get_resource("iron") == bolt_iron_before - int(GameConst.BALLISTA_BOLT_COST["iron"]), "每箭消耗铁 5")
@@ -416,7 +459,7 @@ func _test_game_integration() -> void:
 	p0.add_resource("wood", 500)
 	p0.add_resource("iron", 500)
 	p0.add_resource("copper", 500)
-	for tech in ["drone_factory", "drone_bomb", "drone_autopilot", "drone_remote"]:
+	for tech in ["power_plant", "drone_factory", "drone_bomb", "drone_autopilot", "drone_remote"]:
 		p0.research[tech] = "done"
 	p0._refresh_research_states()
 	game.produce_drone(0)
@@ -566,6 +609,7 @@ func _test_game_integration() -> void:
 
 	# 苍穹防卫：默认 15 秒冷却、拦截弹需手动装填、可研究升级降低冷却
 	p1.research["sky_guard"] = "done"
+	p1.research["power_plant"] = "done"
 	p1._refresh_research_states()
 	_check(p1.aa_ammo == 0, "苍穹拦截弹默认 0（需要手动装填）")
 	_check(p1.aa_level() == 1, "苍穹初始等级 1")
@@ -1016,6 +1060,88 @@ func _test_phase5_gathering() -> void:
 	Session.reset()
 
 
+## 八阶段：发电厂、无人机生产供电与苍穹供电前提。
+func _test_power_plant_and_production() -> void:
+	print("-- power plant & drone production --")
+	Session.setup_debug(2)
+	var game = load("res://scenes/game.tscn").instantiate()
+	root.add_child(game)
+	await process_frame
+	await process_frame
+	var p0: PlayerState = game.players[0]
+	var p1: PlayerState = game.players[1]
+	p0.research["drone_factory"] = "done"
+	p0._refresh_research_states()
+	p0.add_resource("wood", 200)
+	p0.add_resource("iron", 200)
+	p0.add_resource("copper", 200)
+	# 未研究发电厂不能生产
+	game.produce_drone(0)
+	_check(not p0.drone_ready and p0.drone_production_timer == 0.0, "未研究发电厂时不能生产无人机")
+	# 研究发电厂 → 岛屿出现发电厂建筑，Lv1 生产 25 秒
+	p0.research["power_plant"] = "done"
+	p0._refresh_research_states()
+	game._on_research_completed("power_plant", 0)
+	_check(p0.power_plant_level == 1, "研究完成后发电厂为 Lv1")
+	_check(p0.island.power_plant_node != null, "研究完成后岛屿出现发电厂建筑")
+	var power_site := false
+	for s in p0.island.building_sites:
+		if String((s as Dictionary).get("name", "")) == "power_plant":
+			power_site = true
+	_check(power_site, "发电厂位置在岛屿建筑占位中（避免重叠）")
+	p0.set_process(false)
+	game.produce_drone(0)
+	_check(absf(p0.drone_production_timer - 25.0) < 0.01, "发电厂 Lv1 无人机生产 25 秒")
+	var wood_before: int = p0.get_resource("wood")
+	var timer_before: float = p0.drone_production_timer
+	p0._process(1.0)
+	_check(p0.get_resource("wood") == wood_before - 1, "无人机生产每秒消耗 1 木头")
+	_check(p0.drone_production_timer < timer_before, "有木头时生产计时推进")
+	# 木头耗尽 → 生产暂停
+	p0.resources["wood"] = 0
+	var paused_timer: float = p0.drone_production_timer
+	p0._process(1.0)
+	_check(p0.drone_production_stalled, "木头耗尽时生产暂停并标记缺料")
+	_check(is_equal_approx(p0.drone_production_timer, paused_timer), "缺木头时生产计时不再推进")
+	# 升级发电厂缩短生产时间（同一座建筑）
+	p0.drone_production_timer = 0.0
+	p0.drone_ready = false
+	p0.research["power_plant_l2"] = "done"
+	p0.research["power_plant_l3"] = "done"
+	p0._refresh_research_states()
+	var first_power = p0.island.power_plant_node
+	game._on_research_completed("power_plant_l2", 0)
+	_check(p0.power_plant_level == 2 and p0.island.power_plant_node == first_power, "Lv2 升级原发电厂建筑")
+	_check(is_equal_approx(GameConst.drone_production_time_for_power(2), 20.0), "发电厂 Lv2 生产 20 秒")
+	game._on_research_completed("power_plant_l3", 0)
+	_check(p0.power_plant_level == 3 and p0.island.power_plant_node == first_power, "Lv3 升级原发电厂建筑")
+	_check(is_equal_approx(GameConst.drone_production_time_for_power(3), 15.0), "发电厂 Lv3 生产 15 秒")
+	# 苍穹没有发电厂不工作；研究后恢复
+	p1.research["sky_guard"] = "done"
+	p1._refresh_research_states()
+	p1.sky_guard_cooldown = 0.0
+	p1.aa_ammo = 1
+	p0.set_process(true)
+	p0.drone_ready = true
+	p0.drone_controller = "remote"
+	var incoming: Drone = game.launch_drone(0, {"controller": "remote", "target_index": 1})
+	if incoming != null:
+		incoming.global_position = p1.island.base_node.global_position + Vector3(40, 10, 0)
+	game._check_sky_guard()
+	_check(p1.sky_guard_cooldown == 0.0 and p1.aa_ammo == 1, "未研究发电厂时苍穹不工作")
+	p1.research["power_plant"] = "done"
+	p1._refresh_research_states()
+	game._check_sky_guard()
+	_check(p1.sky_guard_cooldown > 0.0 and p1.aa_ammo == 0, "研究发电厂后苍穹正常工作")
+	if incoming != null and is_instance_valid(incoming):
+		incoming.take_down()
+	await process_frame
+	root.remove_child(game)
+	game.queue_free()
+	await process_frame
+	Session.reset()
+
+
 ## 七阶段：积木编程数据/解释器/发射/投放框架测试。
 func _test_drone_programming() -> void:
 	print("-- drone block programming --")
@@ -1034,7 +1160,7 @@ func _test_drone_programming() -> void:
 	await process_frame
 	var p0: PlayerState = game.players[0]
 	var p1: PlayerState = game.players[1]
-	for tech in ["drone_factory", "drone_bomb", "drone_programmable"]:
+	for tech in ["power_plant", "drone_factory", "drone_bomb", "drone_programmable"]:
 		p0.research[tech] = "done"
 	p0._refresh_research_states()
 	p0.add_resource("wood", 300)

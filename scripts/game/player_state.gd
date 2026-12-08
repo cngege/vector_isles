@@ -30,6 +30,12 @@ var target_display := ""
 ## 弩炮瞄准（三阶段：水平方位角 / 垂直仰角，度）
 var aim_bearing := 0.0
 var aim_elevation := 45.0
+## 八阶段：每张地图为发射者随机固定的命中方位偏移；装填后当前角度重置
+var ballista_aim_offset := 0.0
+var aim_reset := false
+
+## 八阶段：发电厂（1-3级）与无人机生产供电
+var power_plant_level := 0
 
 ## NPC（原工人）
 var workers: Array = []
@@ -52,6 +58,8 @@ var drone_controller := ""
 var drone: Node = null
 var drone_production_timer := 0.0
 var drone_production_total := 0.0
+var drone_production_fuel_acc := 0.0
+var drone_production_stalled := false
 ## 七阶段：无人机积木程序（JSON 字典，避免运行时执行任意代码）
 var drone_program: Dictionary = {}
 var sky_guard_cooldown := 0.0
@@ -101,10 +109,22 @@ func _process(delta: float) -> void:
 	if npc_spawn_timer > 0.0:
 		npc_spawn_timer = maxf(0.0, npc_spawn_timer - delta)
 	if drone_production_timer > 0.0:
-		drone_production_timer = maxf(0.0, drone_production_timer - delta)
-		if drone_production_timer == 0.0:
-			drone_ready = true
-			emit_changed()
+		# 八阶段：发电厂每秒消耗 1 木头；木头耗尽时生产暂停
+		if get_resource("wood") <= 0:
+			drone_production_stalled = true
+		else:
+			drone_production_stalled = false
+			drone_production_timer = maxf(0.0, drone_production_timer - delta)
+			drone_production_fuel_acc += delta
+			while drone_production_fuel_acc >= 1.0 and get_resource("wood") > 0:
+				resources["wood"] = get_resource("wood") - GameConst.POWER_PLANT_WOOD_PER_SECOND
+				drone_production_fuel_acc -= 1.0
+				emit_changed()
+			if drone_production_timer == 0.0:
+				drone_ready = true
+				drone_production_fuel_acc = 0.0
+				drone_production_stalled = false
+				emit_changed()
 	if current_research != "":
 		_tick_research(delta)
 

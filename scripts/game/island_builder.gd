@@ -17,22 +17,22 @@ static func build(index: int, center: Vector3, radius: float, rng: RandomNumberG
 	island.base_node = Buildings.add_base(island, state)
 	state.lab_node = Buildings.add_research_lab(island, state)
 
-	var forest_angle: float = rng.randf_range(0.0, TAU)
-	var forest_dist: float = radius * rng.randf_range(0.52, 0.62)
-	var forest_pos := Vector3(cos(forest_angle) * forest_dist, 0.0, sin(forest_angle) * forest_dist)
-	var mine_angle: float = forest_angle + PI + rng.randf_range(-0.6, 0.6)
-	var mine_dist: float = radius * rng.randf_range(0.5, 0.6)
-	var mine_pos := Vector3(cos(mine_angle) * mine_dist, 0.0, sin(mine_angle) * mine_dist)
+	# 八阶段：所有固定建筑（含未来才会出现的生产线/苍穹/发电厂/弩炮）先占位，
+	# 林场/矿场再寻找不重叠的位置；避免矿场压在无人机生产线等建筑上。
+	var sites: Array = _reserved_sites()
+	var forest_pos := _pick_camp_position(sites, radius, rng, 0.0, 0.0)
+	sites.append({"name": "lumber_camp", "pos": forest_pos, "radius": GameConst.SITE_RADIUS_CAMP})
+	var mine_pref: float = atan2(forest_pos.z, forest_pos.x) + PI
+	var mine_pos := _pick_camp_position(sites, radius, rng, mine_pref, 0.8)
+	sites.append({"name": "mine_camp", "pos": mine_pos, "radius": GameConst.SITE_RADIUS_CAMP})
+	island.building_sites = sites
 
 	island.lumber_camp = Buildings.add_lumber_camp(island, forest_pos)
 	island.mine_camp = Buildings.add_mine_camp(island, mine_pos)
 
 	var tree_count: int = rng.randi_range(10, 15)
 	for i in range(tree_count):
-		var ang: float = rng.randf_range(0.0, TAU)
-		var dist: float = rng.randf_range(1.5, 8.5)
-		var local := forest_pos + Vector3(cos(ang) * dist, 0.0, sin(ang) * dist)
-		local = _clamp_to_island(local, radius * 0.82, 10.0)
+		var local := _find_tree_position(sites, forest_pos, radius, rng)
 		island.resource_nodes.append(_add_tree(island, local, rng))
 
 	# 五阶段：铁/铜等矿物不再裸露地表，作为矿场内部矿脉（subsurface，无地表模型）
@@ -138,7 +138,7 @@ static func _add_rock_base(island: Island, radius: float) -> void:
 
 static func _add_tree(island: Island, local: Vector3, rng: RandomNumberGenerator) -> ResourceNode:
 	var node := ResourceNode.new()
-	node.setup(GameConst.RES_WOOD, GameConst.TREE_AMOUNT)
+	node.setup(GameConst.RES_WOOD, GameConst.TREE_AMOUNT, false, true)
 	node.island = island
 	node.position = local
 	var visual := Node3D.new()
@@ -160,13 +160,77 @@ static func _add_tree(island: Island, local: Vector3, rng: RandomNumberGenerator
 
 static func _add_ore(island: Island, local: Vector3, res_type: int, _rng: RandomNumberGenerator) -> ResourceNode:
 	var node := ResourceNode.new()
-	node.setup(res_type, GameConst.ORE_AMOUNT, true)
+	node.setup(res_type, GameConst.ORE_AMOUNT, true, true)
 	node.island = island
 	node.position = local
 	# 矿脉位于矿场内部：无地表模型，玩家不可见；NPC 进入矿场后采集
 	Visibility.apply_layers(node, island.layer_mask)
 	island.add_child(node)
 	return node
+
+
+# ---------------------------------------------------------------- 建筑占位 / 防重叠
+
+## 固定建筑（含尚未建造的生产线/苍穹/发电厂/弩炮）预留占位，林场与矿场避让。
+static func _reserved_sites() -> Array:
+	var sites: Array = [
+		{"name": "base", "pos": Vector3.ZERO, "radius": GameConst.SITE_RADIUS_BASE},
+		{"name": "lab", "pos": GameConst.LAB_OFFSET, "radius": GameConst.SITE_RADIUS_LAB},
+		{"name": "drone_pad", "pos": GameConst.PAD_OFFSET, "radius": GameConst.SITE_RADIUS_PAD},
+		{"name": "sky_guard", "pos": GameConst.SKY_GUARD_OFFSET, "radius": GameConst.SITE_RADIUS_SKY},
+		{"name": "power_plant", "pos": GameConst.POWER_PLANT_OFFSET, "radius": GameConst.SITE_RADIUS_POWER},
+	]
+	for i in range(GameConst.BALLISTA_OFFSETS.size()):
+		sites.append({"name": "ballista_%d" % i, "pos": GameConst.BALLISTA_OFFSETS[i], "radius": GameConst.SITE_RADIUS_BALLISTA})
+	return sites
+
+
+## 在岛屿外环寻找一个与既有建筑保持间距的林场/矿场位置。
+static func _pick_camp_position(sites: Array, radius: float, rng: RandomNumberGenerator, preferred_angle: float, angle_spread: float) -> Vector3:
+	var best := Vector3(radius * 0.58, 0.0, 0.0)
+	var best_clearance := -INF
+	for attempt in range(150):
+		var ang: float
+		if attempt < 80 and angle_spread > 0.0:
+			ang = preferred_angle + rng.randf_range(-angle_spread, angle_spread)
+		else:
+			ang = rng.randf_range(0.0, TAU)
+		var dist: float = radius * rng.randf_range(0.5, 0.7)
+		var pos := Vector3(cos(ang) * dist, 0.0, sin(ang) * dist)
+		pos = _clamp_to_island(pos, radius * 0.78, 9.0)
+		var clearance: float = _site_clearance(pos, GameConst.SITE_RADIUS_CAMP, sites, 0.9)
+		if clearance > best_clearance:
+			best_clearance = clearance
+			best = pos
+		if clearance >= 0.0:
+			return pos
+	return best
+
+
+static func _find_tree_position(sites: Array, forest_pos: Vector3, radius: float, rng: RandomNumberGenerator) -> Vector3:
+	var best := _clamp_to_island(forest_pos + Vector3(4.5, 0.0, 2.5), radius * 0.82, 10.0)
+	var best_clearance := -INF
+	for attempt in range(24):
+		var ang: float = rng.randf_range(0.0, TAU)
+		var dist: float = rng.randf_range(1.5, 8.5)
+		var local := _clamp_to_island(forest_pos + Vector3(cos(ang) * dist, 0.0, sin(ang) * dist), radius * 0.82, 10.0)
+		var clearance: float = _site_clearance(local, 0.9, sites, 0.0)
+		if clearance > best_clearance:
+			best_clearance = clearance
+			best = local
+		if clearance >= 0.0:
+			return local
+	return best
+
+
+static func _site_clearance(local: Vector3, footprint_radius: float, sites: Array, margin: float) -> float:
+	var best := INF
+	for s in sites:
+		var site: Dictionary = s
+		var p: Vector3 = site["pos"]
+		var d: float = Vector2(local.x - p.x, local.z - p.z).length()
+		best = minf(best, d - float(site["radius"]) - footprint_radius - margin)
+	return best
 
 
 # ---------------------------------------------------------------- 工具

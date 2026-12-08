@@ -654,7 +654,9 @@ func aim_plot_data() -> Dictionary:
 	var to_target: Vector3 = target.island.base_node.global_position - ballista_pos
 	var dist := Vector2(to_target.x, to_target.z).length()
 	var target_bearing := rad_to_deg(atan2(to_target.x, to_target.z))
-	var diff := wrapf(state.aim_bearing - target_bearing, -180.0, 180.0)
+	# 显示实际弹道方向（瞄准角扣除地图固定装订偏移），因此“可命中”时预览线会正对目标。
+	var effective_bearing: float = state.aim_bearing - state.ballista_aim_offset
+	var diff := wrapf(effective_bearing - target_bearing, -180.0, 180.0)
 	var range_now := GameConst.ballista_range_for(state.aim_elevation)
 	var apex := pow(GameConst.BALLISTA_SHOT_SPEED * sin(deg_to_rad(state.aim_elevation)), 2.0) / (2.0 * GameConst.BALLISTA_GRAVITY)
 	var hit := absf(diff) <= GameConst.BALLISTA_HIT_ANGLE_TOL and absf(range_now - dist) <= GameConst.BALLISTA_HIT_RANGE_TOL
@@ -783,13 +785,17 @@ func _ops_row_text(i: int) -> String:
 		1:
 			if not state.tech_done("drone_factory"):
 				return "生产无人机主体：需研究「无人机生产线发射塔」"
+			if not state.tech_done("power_plant"):
+				return "生产无人机主体：需先研究「发电厂」供电"
 			if state.drone != null and is_instance_valid(state.drone):
 				return "生产无人机主体：已有无人机在执行任务"
 			if state.drone_production_timer > 0.0:
-				return "无人机生产中：还需 %.0f 秒" % state.drone_production_timer
+				if state.drone_production_stalled:
+					return "无人机生产暂停：缺少木头（发电厂每秒消耗 1）"
+				return "无人机生产中：还需 %.0f 秒（木头 -1/秒）" % state.drone_production_timer
 			if state.drone_ready:
 				return "生产无人机主体：已生产完成（待发射）"
-			return "生产无人机主体：[%s]" % state.cost_text(GameConst.DRONE_BODY_COST)
+			return "生产无人机主体：[%s]  发电厂 Lv.%d（%.0f 秒）" % [state.cost_text(GameConst.DRONE_BODY_COST), maxi(state.power_plant_level, 1), GameConst.drone_production_time_for_power(maxi(state.power_plant_level, 1))]
 		2:
 			if not state.tech_done("drone_bomb"):
 				return "挂载航弹：需研究「无人机航弹」"

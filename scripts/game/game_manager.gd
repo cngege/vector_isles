@@ -148,6 +148,9 @@ func _create_player(index: int, center: Vector3, radius: float, cell: Control) -
 	state.color = data["color"]
 	state.kind = String(data["kind"])
 	state.joy_device = int(data["joy_device"])
+	# 八阶段：每张地图为发射者随机生成固定命中方位偏移（不显示给玩家，初始瞄准不会直接命中）
+	var aim_sign: float = 1.0 if rng.randf() < 0.5 else -1.0
+	state.ballista_aim_offset = aim_sign * rng.randf_range(GameConst.BALLISTA_AIM_OFFSET_MIN, GameConst.BALLISTA_AIM_OFFSET_MAX)
 	state.island_name = GameConst.ISLAND_NAMES[rng.randi_range(0, GameConst.ISLAND_NAMES.size() - 1)]
 	add_child(state)
 	players.append(state)
@@ -379,6 +382,9 @@ func _check_sky_guard() -> void:
 	for defender in players:
 		if not defender.alive or not defender.tech_done("sky_guard") or defender.sky_guard_cooldown > 0.0:
 			continue
+		# 八阶段：苍穹正常工作前提是研究出发电厂
+		if not defender.tech_done("power_plant"):
+			continue
 		if defender.island == null or defender.island.base_node == null:
 			continue
 		var guard_pos: Vector3 = defender.island.base_node.global_position
@@ -541,8 +547,12 @@ func open_aim_panel(index: int) -> void:
 	var origin := _ballista_origin(st)
 	var to_target: Vector3 = target.island.base_node.global_position - origin
 	var dist := Vector2(to_target.x, to_target.z).length()
-	st.aim_bearing = rad_to_deg(atan2(to_target.x, to_target.z))
-	st.aim_elevation = clampf(GameConst.ballista_elevation_for(dist), GameConst.BALLISTA_ELEVATION_MIN, GameConst.BALLISTA_ELEVATION_MAX)
+	if st.aim_reset:
+		# 装填后当前角度已重置：首次打开面板不再自动对准，必须手动寻找命中角
+		st.aim_reset = false
+	else:
+		st.aim_bearing = rad_to_deg(atan2(to_target.x, to_target.z))
+		st.aim_elevation = clampf(GameConst.ballista_elevation_for(dist), GameConst.BALLISTA_ELEVATION_MIN, GameConst.BALLISTA_ELEVATION_MAX)
 	st.emit_changed()
 	rigs[index].hud.open_panel(PlayerHUD.PANEL_AIM)
 	_hint(index, "调整方位/仰角后按回车 发射", "调整方位/仰角后按 A 发射")
@@ -594,10 +604,13 @@ func fire_ballista_aimed(index: int) -> void:
 	var to_target: Vector3 = target.island.base_node.global_position - from
 	var flat_dist := Vector2(to_target.x, to_target.z).length()
 	var target_bearing := rad_to_deg(atan2(to_target.x, to_target.z))
-	var bearing_diff := absf(wrapf(st.aim_bearing - target_bearing, -180.0, 180.0))
+	# 八阶段：弩炮有固定的装订偏移；实际射出方向 = 当前瞄准角 - 偏移。
+	# 玩家必须找到“瞄准角 = 目标方位 + 偏移”的固定命中角，初始自动瞄准不会直接命中。
+	var effective_bearing: float = st.aim_bearing - st.ballista_aim_offset
+	var bearing_diff := absf(wrapf(effective_bearing - target_bearing, -180.0, 180.0))
 	var range_now := GameConst.ballista_range_for(st.aim_elevation)
 	var hit := bearing_diff <= GameConst.BALLISTA_HIT_ANGLE_TOL and absf(range_now - flat_dist) <= GameConst.BALLISTA_HIT_RANGE_TOL
-	var dir := Vector3(sin(deg_to_rad(st.aim_bearing)), 0.0, cos(deg_to_rad(st.aim_bearing)))
+	var dir := Vector3(sin(deg_to_rad(effective_bearing)), 0.0, cos(deg_to_rad(effective_bearing)))
 	var to: Vector3
 	if hit:
 		to = target.island.base_node.global_position + Vector3(0.0, 2.0, 0.0)
@@ -608,6 +621,10 @@ func fire_ballista_aimed(index: int) -> void:
 	var arc := clampf(sin(deg_to_rad(st.aim_elevation)) * range_now * 0.45, 6.0, 70.0)
 	var duration := clampf(1.4 + range_now / 160.0, 1.4, 3.4)
 	st.cooldown = GameConst.BALLISTA_RELOAD_TIME
+	# 八阶段：装填时当前角度重置（下一次打开必须重新寻找命中角）
+	st.aim_bearing = 0.0
+	st.aim_elevation = 45.0
+	st.aim_reset = true
 	st.emit_changed()
 	# 五阶段：发射后关闭瞄准面板，装填期间需要重新打开并重新瞄准
 	rigs[index].hud.close_panel()
@@ -860,6 +877,21 @@ func reload_interceptor(index: int) -> void:
 	rigs[index].hud.flash_hint(msg)
 
 
+func _on_power_plant_researched(player_index: int, level: int) -> void:
+	var st: PlayerState = players[player_index]
+	if st == null or st.island == null:
+		return
+	st.power_plant_level = level
+	var node := st.island.power_plant_node
+	if node == null or not is_instance_valid(node):
+		node = Buildings.add_power_plant(st.island, level)
+	else:
+		Buildings.upgrade_power_plant(node, st.island, level)
+	st.island.power_plant_node = node
+	st.island.power_plant_level = level
+	st.emit_changed()
+
+
 func _on_research_completed(tech_id: String, player_index: int) -> void:
 	var st: PlayerState = players[player_index]
 	match tech_id:
@@ -867,6 +899,12 @@ func _on_research_completed(tech_id: String, player_index: int) -> void:
 			Buildings.add_drone_pad(st.island, st)
 		"sky_guard":
 			Buildings.add_sky_guard(st.island, st)
+		"power_plant":
+			_on_power_plant_researched(player_index, 1)
+		"power_plant_l2":
+			_on_power_plant_researched(player_index, 2)
+		"power_plant_l3":
+			_on_power_plant_researched(player_index, 3)
 	var def := GameConst.tech_def(tech_id)
 	rigs[player_index].hud.flash_hint("研究完成：%s" % String(def.get("name", tech_id)))
 	if tech_id == "sky_guard_l2" or tech_id == "sky_guard_l3" or tech_id == "sky_guard_l4":
@@ -885,6 +923,10 @@ func produce_drone(index: int) -> void:
 	if not st.tech_done("drone_factory"):
 		rigs[index].hud.flash_hint("需先研究「无人机生产线发射塔」")
 		return
+	# 八阶段：无人机生产必须已有发电厂供电
+	if not st.tech_done("power_plant"):
+		rigs[index].hud.flash_hint("需先研究「发电厂」为生产线供电")
+		return
 	if st.drone != null and is_instance_valid(st.drone):
 		rigs[index].hud.flash_hint("已有一架无人机在执行任务")
 		return
@@ -899,10 +941,13 @@ func produce_drone(index: int) -> void:
 		return
 	st.spend(GameConst.DRONE_BODY_COST)
 	st.drone_ready = false
-	st.drone_production_total = GameConst.DRONE_PRODUCTION_TIME
-	st.drone_production_timer = GameConst.DRONE_PRODUCTION_TIME
+	var duration: float = GameConst.drone_production_time_for_power(maxi(st.power_plant_level, 1))
+	st.drone_production_total = duration
+	st.drone_production_timer = duration
+	st.drone_production_fuel_acc = 0.0
+	st.drone_production_stalled = st.get_resource("wood") <= 0
 	st.emit_changed()
-	rigs[index].hud.flash_hint("无人机开始生产：需要 %.0f 秒" % GameConst.DRONE_PRODUCTION_TIME)
+	rigs[index].hud.flash_hint("无人机开始生产：%.0f 秒，发电厂每秒消耗 1 木头" % duration)
 
 
 func mount_bomb(index: int) -> void:

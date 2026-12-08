@@ -13,6 +13,10 @@ var mine_camp: Node3D = null
 var lab_node: Node3D = null
 var drone_pad_node: Node3D = null
 var sky_guard_node: Node3D = null
+var power_plant_node: Node3D = null
+var power_plant_level := 0
+## 八阶段：建筑占位（本岛坐标）{name,pos,radius}，用于避免林场/矿场/树木与建筑重叠。
+var building_sites: Array = []
 var nav_region: NavigationRegion3D = null
 var owner_state: PlayerState = null
 

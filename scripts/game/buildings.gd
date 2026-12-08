@@ -336,6 +336,60 @@ static func _build_ballista(ballista: Node3D, island: Island, level: int) -> voi
 	MeshKit.label3d(ballista, "弩炮 Lv.%d" % level, Vector3(0, 4.6, 0), color, 48)
 
 
+# ---------------------------------------------------------------- 发电厂（八阶段）
+
+static func add_power_plant(island: Island, level: int) -> Node3D:
+	var node := Node3D.new()
+	node.name = "PowerPlant_%d" % level
+	node.position = GameConst.POWER_PLANT_OFFSET
+	_build_power_plant(node, island, level)
+	island.add_child(node)
+	Visibility.apply_layers(node, island.layer_mask)
+	return node
+
+
+static func upgrade_power_plant(node: Node3D, island: Island, level: int) -> void:
+	if node == null or not is_instance_valid(node):
+		return
+	for child in node.get_children():
+		child.free()
+	node.name = "PowerPlant_%d" % level
+	_build_power_plant(node, island, level)
+	Visibility.apply_layers(node, island.layer_mask)
+
+
+static func _build_power_plant(parent: Node3D, island: Island, level: int) -> void:
+	var color: Color = island.owner_state.color if island.owner_state else Color.WHITE
+	var metal := Color(0.44, 0.47, 0.5)
+	MeshKit.cylinder(parent, 4.2, 4.6, 0.5, 12, Vector3.ZERO, CONCRETE)
+	# 主厂房
+	MeshKit.box(parent, Vector3(5.6, 2.4, 4.2), Vector3(0, 1.45, 0), Color(0.48, 0.44, 0.4))
+	MeshKit.box(parent, Vector3(6.0, 0.3, 4.6), Vector3(0, 2.75, 0), color.darkened(0.15))
+	# 窗户 / 发光窗带
+	for sx in [-1.8, 0.0, 1.8]:
+		MeshKit.box(parent, Vector3(1.1, 0.55, 0.08), Vector3(sx, 1.55, 2.12), Color(0.55, 0.9, 1.0))
+	# 烟囱（等级越高越多）
+	var chimneys := 1 + mini(level - 1, 2)
+	for i in range(chimneys):
+		var cx: float = -1.6 + float(i) * 1.6
+		MeshKit.cylinder(parent, 0.42, 0.5, 3.4 + level * 0.5, 8, Vector3(cx, 3.4, -1.1), Color(0.36, 0.35, 0.34))
+		MeshKit.cylinder(parent, 0.52, 0.52, 0.18, 8, Vector3(cx, 5.1 + level * 0.25, -1.1), Color(0.25, 0.24, 0.23))
+		MeshKit.sphere(parent, 0.22, Vector3(cx, 5.3 + level * 0.25, -1.1), Color(1.0, 0.55, 0.25)).material_override = MeshKit.emissive(Color(1.0, 0.55, 0.25), 1.8)
+	# 涡轮/发电机（等级越高越多）
+	for i in range(level + 1):
+		var tx: float = -2.0 + float(i) * 2.0
+		MeshKit.cylinder(parent, 0.7, 0.7, 0.9, 10, Vector3(tx, 1.0, 2.3), metal)
+		MeshKit.cylinder(parent, 0.35, 0.35, 1.1, 8, Vector3(tx, 1.0, 2.3), color.lightened(0.2))
+	# 电线杆 + 输电线
+	MeshKit.cylinder(parent, 0.09, 0.12, 3.0, 6, Vector3(-3.5, 1.5, 2.5), LIGHT_METAL)
+	MeshKit.box(parent, Vector3(1.6, 0.08, 0.08), Vector3(-3.5, 2.9, 2.5), LIGHT_METAL)
+	MeshKit.box(parent, Vector3(1.4, 0.06, 0.06), Vector3(-2.8, 2.5, 2.5), Color(0.18, 0.2, 0.22))
+	# 等级指示灯
+	for i in range(level):
+		MeshKit.sphere(parent, 0.16, Vector3(2.4, 3.0 + i * 0.3, 2.0), color).material_override = MeshKit.emissive(color, 1.7)
+	MeshKit.label3d(parent, "发电厂 Lv.%d" % level, Vector3(0, 6.2 + level * 0.25, 0), color, 48)
+
+
 # ---------------------------------------------------------------- 细节点缀工具
 
 static func _glow_box(parent: Node3D, size: Vector3, pos: Vector3, color: Color, rot: Vector3 = Vector3.ZERO) -> MeshInstance3D:

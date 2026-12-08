@@ -33,8 +33,8 @@ const LOW_HP_RATIO := 0.3
 const WORKER_COUNT := 2
 const NPC_MAX := 6
 const NPC_SPAWN_INTERVAL := 180.0
-const GATHER_TIME := 1.2
-const MINE_GATHER_TIME := 2.2
+const GATHER_TIME := 1.1
+const MINE_GATHER_TIME := 2.0
 const MINE_TRIP_AMOUNT := 4
 const MINE_EXIT_TIME := 1.2
 const TRIP_AMOUNT := 10
@@ -60,9 +60,30 @@ const BALLISTA_HIT_RANGE_TOL := 30.0
 const BALLISTA_ELEVATION_MIN := 15.0
 const BALLISTA_ELEVATION_MAX := 75.0
 const BALLISTA_AIM_STEP := 2.0
+## 七阶段：每张地图为发射者随机生成一个固定的“命中方位偏移”（不显示、初始瞄准不命中）
+const BALLISTA_AIM_OFFSET_MIN := 8.0
+const BALLISTA_AIM_OFFSET_MAX := 22.0
 
 ## 研究树（顺序即面板顺序）
 const RESEARCH_TECHS: Array = [
+	{
+		"id": "power_plant", "name": "发电厂",
+		"desc": "为无人机生产线与苍穹供电；生产无人机时每秒消耗 1 木头",
+		"cost": {"wood": 30, "iron": 20, "copper": 10},
+		"time": 14.0, "requires": [], "placeholder": false,
+	},
+	{
+		"id": "power_plant_l2", "name": "发电厂升级 I",
+		"desc": "无人机生产时间 25 → 20 秒",
+		"cost": {"wood": 40, "iron": 35, "copper": 20},
+		"time": 18.0, "requires": ["power_plant"], "placeholder": false,
+	},
+	{
+		"id": "power_plant_l3", "name": "发电厂升级 II",
+		"desc": "无人机生产时间 20 → 15 秒",
+		"cost": {"wood": 55, "iron": 50, "copper": 30},
+		"time": 22.0, "requires": ["power_plant_l2"], "placeholder": false,
+	},
 	{
 		"id": "ballista", "name": "弩炮图纸",
 		"desc": "解锁基地弩炮（远程抛射武器）",
@@ -71,7 +92,7 @@ const RESEARCH_TECHS: Array = [
 	},
 	{
 		"id": "drone_factory", "name": "无人机生产线发射塔",
-		"desc": "生产 + 发射二合一，解锁无人机主体生产",
+		"desc": "生产 + 发射二合一；生产无人机需要发电厂供电",
 		"cost": {"wood": 40, "iron": 25, "copper": 15},
 		"time": 18.0, "requires": [], "placeholder": false,
 	},
@@ -89,9 +110,9 @@ const RESEARCH_TECHS: Array = [
 	},
 	{
 		"id": "drone_programmable", "name": "无人机编程飞控",
-		"desc": "占位模块：编程输入界面将在后续阶段开放",
+		"desc": "用积木程序控制无人机：前往/等待/投放/返航",
 		"cost": {"wood": 30, "iron": 30, "copper": 30},
-		"time": 20.0, "requires": ["drone_factory"], "placeholder": true,
+		"time": 20.0, "requires": ["drone_factory"], "placeholder": false,
 	},
 	{
 		"id": "drone_remote", "name": "无人机远控飞控",
@@ -101,7 +122,7 @@ const RESEARCH_TECHS: Array = [
 	},
 	{
 		"id": "sky_guard", "name": "“苍穹”防卫系统",
-		"desc": "自动发射导弹拦截抵近的敌方飞行器与攻击武器",
+		"desc": "自动拦截抵近飞行器；正常工作需要发电厂供电",
 		"cost": {"wood": 45, "iron": 55, "copper": 35},
 		"time": 25.0, "requires": [], "placeholder": false,
 	},
@@ -140,6 +161,9 @@ const DRONE_ALTITUDE := 10.0
 const DRONE_MAX_LIFETIME := 24.0
 const DRONE_DETONATE_RADIUS := 14.0
 const DRONE_PRODUCTION_TIME := 25.0
+## 七阶段：发电厂等级 → 无人机生产时间（Lv1/Lv2/Lv3）
+const DRONE_PRODUCTION_TIME_BY_POWER: Array = [25.0, 20.0, 15.0]
+const POWER_PLANT_WOOD_PER_SECOND := 1
 
 ## 无人机积木编程（七阶段框架）
 const DRONE_PROGRAM_MAX_BLOCKS := 6
@@ -196,7 +220,17 @@ const INTERCEPTOR_SPEED := 60.0
 const LAB_OFFSET := Vector3(-9.5, 0.0, -7.5)
 const PAD_OFFSET := Vector3(9.5, 0.0, -7.5)
 const SKY_GUARD_OFFSET := Vector3(0.0, 0.0, -11.5)
+const POWER_PLANT_OFFSET := Vector3(0.0, 0.0, 12.5)
 const BALLISTA_OFFSETS: Array = [Vector3(-7.0, 0.0, 6.5), Vector3(7.0, 0.0, 6.5)]
+
+## 建筑占位半径（八阶段：林场/矿场生成时避让；也预留未来建筑位置）
+const SITE_RADIUS_BASE := 6.5
+const SITE_RADIUS_LAB := 5.0
+const SITE_RADIUS_PAD := 5.0
+const SITE_RADIUS_SKY := 4.0
+const SITE_RADIUS_POWER := 4.5
+const SITE_RADIUS_BALLISTA := 3.0
+const SITE_RADIUS_CAMP := 3.2
 
 static func resource_ids() -> Array:
 	var ids: Array = []
@@ -264,4 +298,10 @@ static func ballista_elevation_for(distance: float) -> float:
 static func ballista_range_for(elevation_deg: float) -> float:
 	var e: float = deg_to_rad(elevation_deg)
 	return BALLISTA_SHOT_SPEED * BALLISTA_SHOT_SPEED * sin(2.0 * e) / BALLISTA_GRAVITY
+
+
+## 发电厂等级（0=未研究，1-3）对应的无人机生产时间。
+static func drone_production_time_for_power(level: int) -> float:
+	var idx: int = clampi(level - 1, 0, DRONE_PRODUCTION_TIME_BY_POWER.size() - 1)
+	return float(DRONE_PRODUCTION_TIME_BY_POWER[idx])
 
