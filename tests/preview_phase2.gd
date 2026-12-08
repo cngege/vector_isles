@@ -22,6 +22,9 @@ func _ready() -> void:
 	print("P1 low hp=", p1.is_low_hp(), " border_size=", game.rigs[1].hud._low_hp.size, " visible=", game.rigs[1].hud._low_hp.visible)
 	await get_tree().create_timer(1.1).timeout
 	game.produce_drone(0)
+	# 预览场景跳过 25 秒生产计时，直接完成（正式玩法需等待）
+	p0.drone_production_timer = 0.0
+	p0.drone_ready = true
 	game.mount_bomb(0)
 	game.launch_drone(0, {"controller": "remote", "has_bomb": true})
 	await get_tree().create_timer(1.0).timeout

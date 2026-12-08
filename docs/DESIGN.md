@@ -1,4 +1,4 @@
-# 设计说明 · 矢量群岛：飞控战争（六阶段）
+# 设计说明 · 矢量群岛：飞控战争（七阶段）
 
 ## 1. 场景与运行流程
 
@@ -25,6 +25,8 @@ main_menu.tscn ──(开始游戏)──> join_screen.tscn ──(≥2 人且�
 | `join_screen.gd` | 设备输入 → 名单；倒计时；写名单并切场景；**返回主菜单**（按钮 / Esc / 手柄 START） | 开战后 `close()` |
 | `gamepad_map.gd` | 逻辑手柄按键映射：标准 XInput 与 Nintendo Switch Pro（AB/XY 交换）检测 | 菜单/输入/提示统一入口 |
 | `ui_style.gd` / `ui_backdrop.gd` | 卡通风 UI 调色板/StyleBox 工具、薄荷绿星光背景绘制 | 六阶段 UI 风格 |
+| `drone_program.gd` | 积木程序数据模型、校验、摘要、JSON 序列化与 `user://` 存档 | 不执行动态代码 |
+| `drone_program_runner.gd` | 积木解释器（5Hz、超时保护），调用 GameManager/Drone 受限接口 | 程序一定结束 |
 | `game_manager.gd` | 岛屿与玩家初始化、分屏、输入路由、研究/NPC/无人机/防卫/胜负/菜单 | 玩家命令（采集/建造/研究/发射）的唯一入口 |
 | `island_builder.gd` | 随机地形 + 摆放建筑/资源节点 + 生成环形导航网格 | 只做岛屿组成；网格原语在 `mesh_kit.gd`，建筑与导航在 `buildings.gd` |
 | `mesh_kit.gd` | 通用网格/材质/3D 标签/字体工具库 | 不负责渲染层（由 Visibility 统一写入） |
@@ -32,7 +34,7 @@ main_menu.tscn ──(开始游戏)──> join_screen.tscn ──(≥2 人且�
 | `player_state.gd` | 资源、研究状态机、研究所、NPC 列表、弩炮/无人机状态、苍穹弹药/等级、瞄准角、结算统计、基地耐久 | 信号 changed / eliminated / research_completed |
 | `resource_node.gd` | 资源点：树木（地表）/ 矿脉（`subsurface`，矿场内部，无地表模型）；采集消耗、耗尽后 20 秒刷新 | `is_harvestable()` / `subsurface` 供 NPC 判断 |
 | `worker.gd` | NPC 状态机 IDLE→MOVE→GATHER / MINE_MOVE→MINE→MINE_EXIT；NavigationAgent3D 寻路 + 槽位 + 同岛排斥；矿场内部隐藏采集 | 树木地表采集 1.2 秒；矿场内部隐藏 2.2 秒并同时产出所有矿脉类型 |
-| `drone.gd` | 无人机：自动飞控 / 远控飞控 / 30×30 雷达扫描 | 航弹决定是否有伤害；公共层可见 |
+| `drone.gd` | 无人机：自动飞控 / 远控飞控 / 编程飞控 / 30×30 雷达扫描 | 航弹决定是否有伤害；公共层可见 |
 | `interceptor.gd` | “苍穹”拦截导弹 | 命中回调由管理器注入 |
 | `explosion.gd` | 通用爆炸特效 | 层由调用方声明（攻防双方可见） |
 | `projectile.gd` | 弩箭抛物线（时长/弧高可参数化） | 可被拦截（`intercept()`）；命中爆炸+回调 |
@@ -105,14 +107,16 @@ researching --(研究所被摧毁)--> available（进度取消）
 
 ## 7. 无人机
 
-- 生产：研究生产线后在作战面板消耗资源生产主体（`drone_ready`），可挂载航弹（`drone_has_bomb`），
+- 生产：研究生产线后在作战面板消耗资源生产主体（`drone_ready`）；七阶段起**生产需要 25 秒**
+  （`drone_production_timer`），期间不能挂弹/发射。可挂载航弹（`drone_has_bomb`），
   选择飞控模块（自动/远控/编程，取决于已研究项）。
 - 发射：`GameManager.launch_drone(index, override)`；`override` 仅供测试注入（controller/has_bomb/lost_roll/target_index）。
 - 自动飞控：随机选择最近的敌方玩家；`roll < 0.7` 判飞丢（目标点偏移 70 单位，抵达后仅爆炸无伤害）；
   否则抵达敌岛后随机选择基地/研究所/NPC 目标结算。
 - 远控飞控：发射后 HUD 显示 30×30 雷达；方向输入改变航向；接触任意敌方设施触发结算
   （判定使用水平面距离，飞行高度不影响接触；飞行 24 秒或驶出范围视为失联）。
-- 编程飞控：占位模块，可研究/选中，发射被拒绝并提示后续开放。
+- 编程飞控：七阶段起为积木程序（`DroneProgram` + `DroneProgramRunner`）：前往/等待/投放航弹/返航 + 循环；
+  程序 JSON 化、5Hz 解释、超时保护；无人机不飞丢，但速度略低且有发射预警。详见 `docs/DRONE_PROGRAMMING.md`。
 - 伤害规则：未挂载航弹的无人机不造成伤害（仍会爆炸/结束任务）。
 - 雷达算法：以无人机为窗口中心，每格 10 世界单位；对每个敌方岛屿计算
   `时间因子 = clamp(elapsed/5s)` 与 `接近度 = 1 - 距离/220`，岛屿显示半径 = `round(时间因子×接近度×5)` 格
@@ -138,6 +142,7 @@ researching --(研究所被摧毁)--> available（进度取消）
   小视口（<560px 宽）自动切换紧凑 HUD（隐藏长提示、收窄顶栏/面板、缩小字号）。
 - 五阶段：若受击玩家使用手柄，`PlayerRig.vibrate_hit()` 调用 `Input.start_joy_vibration(joy_device, 0.45, 0.85, 0.28)`；
   键鼠玩家不触发（测试用 `vibration_count` 计数验证）。
+- 七阶段：无人机主体生产需要 `DRONE_PRODUCTION_TIME=25 秒`，期间不能挂弹/发射；生产计时在 `PlayerState._process` 推进。
 
 ## 10. 分屏与相机
 
@@ -163,7 +168,7 @@ researching --(研究所被摧毁)--> available（进度取消）
 
 ## 12. 确定性验证
 
-`tests/smoke_test.gd`（headless `--script`，当前 **251 项断言**）覆盖：集结规则、资源/研究状态机、研究所摧毁与修复、
+`tests/smoke_test.gd`（headless `--script`，当前 **269 项断言**）覆盖：集结规则、资源/研究状态机、研究所摧毁与修复、
 随机岛屿/资源刷新、可见性规则、共享环境资源、NPC 刷新上限与最后一名补充、**NPC 导航网格/寻路路径/6 名 NPC 分散站位**、
 弩炮研究门槛与 30 伤害、弩炮瞄准面板/弹道预览数据/命中与落空/从设备位置发射、无人机生产/航弹/自动飞控 70% 飞丢（注入 lost_roll）/
 远控雷达 900 格与设备像素/接触伤害/无航弹无伤害/手动引爆、苍穹 15 秒冷却与升级（11 秒）/手动装填与弹药消耗/
@@ -194,6 +199,8 @@ researching --(研究所被摧毁)--> available（进度取消）
   - 两段数据与命中判定共用 `PlayerHUD.aim_plot_data()`。
 - 弩炮：最高 2 级，伤害 **Lv1=5 / Lv2=10**（六阶段从 30 下调）；**发射后装填 10 秒**，每箭消耗木10/铁5/铜1，
   发射后关闭瞄准面板必须重新打开并重新瞄准；装填期间/资源不足时发射被拒绝且不进入冷却。
+- 七阶段：Lv2 通过 `Buildings.upgrade_ballista()` 在**原有弩炮设备原地重建**外观，不新建第二座；
+  `PlayerState.ballista_nodes` 始终只有一座设备。
 
 ## 14. 淘汰重排与缩略显示（三阶段）
 
@@ -298,7 +305,26 @@ researching --(研究所被摧毁)--> available（进度取消）
 - 集结页新增「返回主菜单」按钮，并支持 Esc / 手柄 START 返回；Backspace / 手柄 B 仍只退出席位。
 - 弩炮伤害改为 `BALLISTA_DAMAGE_BY_LEVEL = [5, 10]`（Lv1/Lv2），HUD/结算/测试同步。
 
-## 27. 明确的边界假设
+## 28. 无人机积木编程框架（七阶段）
+
+- 数据：`DroneProgram`（name/repeat/blocks）→ JSON；校验上限 6 块、循环 ≤5；存档
+  `user://drone_program_<player>.json`。**不使用 Lua/JS/Python、不使用 eval/动态 GDScript**。
+- 解释：`DroneProgramRunner` 按 5Hz 推进；积木为「前往 / 等待 / 投放航弹 / 返航」，
+  总运行 ≤25 秒、单块超时；目标点/投放只通过 `GameManager.program_target_point` 与
+  `program_drop_bomb` 两个受限接口。
+- 飞行：`Drone` 新增 `programmable` 模式，关闭接触自动引爆，由积木触发投放；程序结束/超时自动终止。
+- UI：`PlayerHUD.PANEL_PROGRAM` 积木面板（积木库 + 程序序列 + 循环/删除/清空），
+  作战面板第 7 行进入；键鼠与手柄均可操作。当前为**可运行框架**，后续步骤见
+  `docs/DRONE_PROGRAMMING.md`。
+
+## 29. 七阶段其他修复
+
+- 集结页卡片改为鼠标穿透（`mouse_filter=IGNORE`），点击卡片/背景任意位置都能加入；按钮仍优先响应。
+- 弩炮 Lv2 原地升级原设备（`Buildings.upgrade_ballista`），不再生成第二座。
+- 研究/作战/物资面板打开时，再次按对应键关闭；按其他面板键直接切换。
+- 无人机主体生产需要 25 秒，HUD 显示剩余时间，计时完成后才能挂弹/发射。
+
+## 30. 明确的边界假设
 
 - 本地分屏固定 2-4 人：分屏布局分支、配色数组、集结槽位按 ≤4 硬编码；新增人数需扩展这些位置。
 - 导航网格是平面环形：只挖空中央基地平台，树木/矿石/建筑不参与避障（NPC 可穿过树木）；NPC 未使用
@@ -306,4 +332,6 @@ researching --(研究所被摧毁)--> available（进度取消）
 - 矿场内部为抽象采集：NPC 隐藏并计时产出，不模拟地底行走或采矿动画；矿脉复用资源点 20 秒刷新。
 - UI 产出策略：菜单/集结界面用场景文件搭建；对局 HUD/面板/雷达由代码构建（便于按玩家动态创建）。
 - 中文字体为内置 ZCOOL KuaiLe（SIL OFL）；若替换字体需同步更新 `assets/theme/ui_theme.tres` 与鸣谢。
+- 积木编程为框架版：最多 6 块、无嵌套条件/变量、无分享码、无飞行遥测条；扩展路线见
+  `docs/DRONE_PROGRAMMING.md`。
 - 无物理碰撞模拟（Jolt 已移除），移动均为直接位置更新；无音效、无存档/联机/AI 对手。

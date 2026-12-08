@@ -509,11 +509,19 @@ func build_ballista(index: int) -> void:
 		rigs[index].hud.flash_hint("资源不足：需要 %s" % st.cost_text(cost))
 		return
 	st.spend(cost)
+	var upgrading := st.ballista_level > 0
 	st.ballista_level += 1
-	var node := Buildings.add_ballista(st.island, st.ballista_level)
-	st.ballista_nodes.append(node)
+	if st.ballista_nodes.is_empty():
+		var node := Buildings.add_ballista(st.island, st.ballista_level)
+		st.ballista_nodes.append(node)
+	else:
+		# Lv2 是在原弩炮设备上升级，不再新建第二座弩炮
+		Buildings.upgrade_ballista(st.ballista_nodes[0], st.island, st.ballista_level)
 	st.emit_changed()
-	rigs[index].hud.flash_hint("弩炮建造完成：等级 %d（伤害 %d）" % [st.ballista_level, st.ballista_damage()])
+	if upgrading:
+		rigs[index].hud.flash_hint("弩炮升级完成：Lv.%d（伤害 %d）" % [st.ballista_level, st.ballista_damage()])
+	else:
+		rigs[index].hud.flash_hint("弩炮建造完成：等级 %d（伤害 %d）" % [st.ballista_level, st.ballista_damage()])
 
 
 ## 打开弩炮瞄准面板（三阶段：先调整水平/垂直角度，再确认发射）
@@ -710,6 +718,8 @@ func on_panel_confirm(index: int) -> void:
 		_ops_confirm(index, hud.selected_row())
 	elif mode == PlayerHUD.PANEL_AIM:
 		fire_ballista_aimed(index)
+	elif mode == PlayerHUD.PANEL_PROGRAM:
+		_program_confirm(index, hud.selected_row())
 
 
 func _ops_confirm(index: int, row: int) -> void:
@@ -724,8 +734,119 @@ func _ops_confirm(index: int, row: int) -> void:
 			cycle_drone_controller(index)
 		4:
 			launch_drone(index)
-		_:
+		5:
 			reload_interceptor(index)
+		_:
+			open_program_panel(index)
+
+
+func open_program_panel(index: int) -> void:
+	var st: PlayerState = players[index]
+	if not st.alive:
+		return
+	if not st.tech_done("drone_programmable"):
+		rigs[index].hud.flash_hint("需先研究「无人机编程飞控」")
+		return
+	rigs[index].hud.open_panel(PlayerHUD.PANEL_PROGRAM)
+	rigs[index].hud.flash_hint("积木编程：上下选择 · 回车/A 添加/修改 · B 关闭")
+
+
+## 积木面板确认：前 4 行是积木库，其后是程序块，最后 3 行是循环/删除/清空。
+func _program_confirm(index: int, row: int) -> void:
+	var st: PlayerState = players[index]
+	var prog := DroneProgram.from_dict(st.drone_program)
+	var shown := mini(prog.blocks.size() + 1, GameConst.DRONE_PROGRAM_MAX_BLOCKS)
+	if row < 4:
+		if prog.blocks.size() >= GameConst.DRONE_PROGRAM_MAX_BLOCKS:
+			rigs[index].hud.flash_hint("最多 %d 块积木" % GameConst.DRONE_PROGRAM_MAX_BLOCKS)
+			return
+		prog.blocks.append(_palette_block(row))
+		rigs[index].hud.flash_hint("已添加积木：%s" % prog.block_text(prog.blocks.back()))
+	elif row < 4 + shown:
+		var idx := row - 4
+		if idx < prog.blocks.size():
+			_cycle_block_param(prog.blocks[idx])
+	else:
+		var extra := row - (4 + shown)
+		match extra:
+			0:
+				prog.repeat = (prog.repeat % GameConst.DRONE_PROGRAM_MAX_REPEAT) + 1
+				rigs[index].hud.flash_hint("循环次数：%d" % prog.repeat)
+			1:
+				if not prog.blocks.is_empty():
+					prog.blocks.pop_back()
+					rigs[index].hud.flash_hint("已删除最后一块积木")
+			2:
+				prog.blocks.clear()
+				prog.repeat = 1
+				rigs[index].hud.flash_hint("已清空程序")
+	st.drone_program = prog.to_dict()
+	DroneProgram.save_for_player(index, prog)
+	st.emit_changed()
+
+
+func _palette_block(row: int) -> Dictionary:
+	match row:
+		0:
+			return {"type": "goto", "target": "enemy_base"}
+		1:
+			return {"type": "wait", "seconds": 1.0}
+		2:
+			return {"type": "drop_bomb", "when": "in_range"}
+		_:
+			return {"type": "return_home"}
+
+
+func _cycle_block_param(block: Dictionary) -> void:
+	match String(block.get("type", "")):
+		"goto":
+			var goto_targets: Array = GameConst.DRONE_BLOCKS[0]["targets"]
+			var goto_pos: int = goto_targets.find(String(block.get("target", "enemy_base")))
+			block["target"] = goto_targets[(goto_pos + 1) % goto_targets.size()]
+		"wait":
+			var wait_values: Array = GameConst.DRONE_BLOCKS[1]["values"]
+			var wait_pos: int = wait_values.find(float(block.get("seconds", 1.0)))
+			block["seconds"] = wait_values[(wait_pos + 1) % wait_values.size()]
+		"drop_bomb":
+			var drop_whens: Array = GameConst.DRONE_BLOCKS[2]["whens"]
+			var drop_pos: int = drop_whens.find(String(block.get("when", "in_range")))
+			block["when"] = drop_whens[(drop_pos + 1) % drop_whens.size()]
+
+
+## 程序积木使用的受限目标解析（不暴露场景节点）。
+func program_target_point(player_index: int, target_kind: String) -> Vector3:
+	var st: PlayerState = players[player_index]
+	var target := _resolve_target(st)
+	if target == null:
+		return st.island.base_node.global_position
+	match target_kind:
+		"enemy_lab":
+			if target.lab_alive and target.lab_node != null and is_instance_valid(target.lab_node):
+				return target.lab_node.global_position
+			return target.island.base_node.global_position
+		"enemy_npc":
+			for w in target.workers:
+				if is_instance_valid(w):
+					return (w as Node3D).global_position
+			return target.island.base_node.global_position
+		_:
+			return target.island.base_node.global_position
+
+
+## 程序积木投放航弹：只处理附近敌方设施，返回是否成功投放。
+func program_drop_bomb(drone: Drone, facility: Dictionary) -> bool:
+	if drone == null or not is_instance_valid(drone) or not drone.alive or not drone.has_bomb:
+		return false
+	if facility.is_empty():
+		return false
+	var attacker: PlayerState = drone.state
+	var target: PlayerState = facility["player"]
+	var kind := String(facility["kind"])
+	drone.has_bomb = false
+	Explosion.burst(self, drone.global_position + Vector3(0, -8, 0), Color(1.0, 0.6, 0.2), Visibility.layers_for_players([attacker.index, target.index]), 1.5)
+	_apply_bomb(attacker, target, kind, facility.get("node", null))
+	rigs[attacker.index].hud.flash_hint("编程无人机投放航弹：命中%s的%s" % [target.display_name, _kind_name(kind)])
+	return true
 
 
 ## 手动装填苍穹拦截弹（消耗铁/铜；可连续装填多枚）
@@ -770,13 +891,18 @@ func produce_drone(index: int) -> void:
 	if st.drone_ready:
 		rigs[index].hud.flash_hint("无人机主体已经生产完成")
 		return
+	if st.drone_production_timer > 0.0:
+		rigs[index].hud.flash_hint("无人机生产中：还需 %.0f 秒" % st.drone_production_timer)
+		return
 	if not st.can_afford(GameConst.DRONE_BODY_COST):
 		rigs[index].hud.flash_hint("资源不足：需要 %s" % st.cost_text(GameConst.DRONE_BODY_COST))
 		return
 	st.spend(GameConst.DRONE_BODY_COST)
-	st.drone_ready = true
+	st.drone_ready = false
+	st.drone_production_total = GameConst.DRONE_PRODUCTION_TIME
+	st.drone_production_timer = GameConst.DRONE_PRODUCTION_TIME
 	st.emit_changed()
-	rigs[index].hud.flash_hint("无人机主体生产完成，可在作战面板挂载模块")
+	rigs[index].hud.flash_hint("无人机开始生产：需要 %.0f 秒" % GameConst.DRONE_PRODUCTION_TIME)
 
 
 func mount_bomb(index: int) -> void:
@@ -823,7 +949,7 @@ func _controller_label(controller: String) -> String:
 		"remote":
 			return "远控飞控（雷达 30×30）"
 		"programmable":
-			return "编程飞控（占位）"
+			return "编程飞控（积木）"
 	return "无"
 
 
@@ -837,6 +963,9 @@ func launch_drone(index: int, override: Dictionary = {}) -> Drone:
 	if st.drone != null and is_instance_valid(st.drone):
 		rigs[index].hud.flash_hint("已有一架无人机在执行任务")
 		return null
+	if st.drone_production_timer > 0.0:
+		rigs[index].hud.flash_hint("无人机生产中：还需 %.0f 秒" % st.drone_production_timer)
+		return null
 	if not st.drone_ready:
 		rigs[index].hud.flash_hint("请先生产无人机主体")
 		return null
@@ -844,9 +973,14 @@ func launch_drone(index: int, override: Dictionary = {}) -> Drone:
 	if controller == "":
 		rigs[index].hud.flash_hint("请先选择飞控模块")
 		return null
+	var program: DroneProgram = null
 	if controller == "programmable":
-		rigs[index].hud.flash_hint("编程飞控为占位模块，编程输入界面将在后续阶段开放")
-		return null
+		var program_dict: Dictionary = override.get("program", st.drone_program)
+		program = DroneProgram.from_dict(program_dict)
+		var err := program.validate()
+		if err != "":
+			rigs[index].hud.flash_hint("程序无效：%s" % err)
+			return null
 	var has_bomb: bool = bool(override.get("has_bomb", st.drone_has_bomb))
 	var target_index: int = int(override.get("target_index", _nearest_enemy_index(st)))
 	if target_index < 0 or target_index >= players.size():
@@ -874,6 +1008,8 @@ func launch_drone(index: int, override: Dictionary = {}) -> Drone:
 	var drone := Drone.new()
 	add_child(drone)
 	drone.setup(self, st, controller, has_bomb, lost, target_index, from, target_point)
+	if controller == "programmable" and program != null:
+		drone.setup_program(program)
 	drone.finished.connect(_on_drone_finished)
 	st.drone = drone
 	st.drone_ready = false
@@ -885,7 +1021,10 @@ func launch_drone(index: int, override: Dictionary = {}) -> Drone:
 	# 发射后关闭面板，避免面板输入路由阻塞无人机方向控制
 	rigs[index].hud.close_panel()
 	var lost_text := "（自动飞控有 70% 概率飞丢）" if controller == "auto" else ""
-	rigs[index].hud.flash_hint("无人机已发射：%s%s" % [_controller_label(controller), lost_text])
+	if controller == "programmable" and program != null:
+		rigs[index].hud.flash_hint("编程飞控已发射：%s" % program.summary())
+	else:
+		rigs[index].hud.flash_hint("无人机已发射：%s%s" % [_controller_label(controller), lost_text])
 	return drone
 
 

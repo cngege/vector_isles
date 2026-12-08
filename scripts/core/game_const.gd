@@ -139,6 +139,40 @@ const DRONE_CONTACT_DIST := 9.0
 const DRONE_ALTITUDE := 10.0
 const DRONE_MAX_LIFETIME := 24.0
 const DRONE_DETONATE_RADIUS := 14.0
+const DRONE_PRODUCTION_TIME := 25.0
+
+## 无人机积木编程（七阶段框架）
+const DRONE_PROGRAM_MAX_BLOCKS := 6
+const DRONE_PROGRAM_MAX_REPEAT := 5
+const DRONE_PROGRAM_MAX_RUNTIME := 25.0
+const DRONE_PROGRAM_DEFAULT := {
+	"name": "默认突袭",
+	"repeat": 1,
+	"blocks": [
+		{"type": "goto", "target": "enemy_base"},
+		{"type": "drop_bomb", "when": "in_range"},
+		{"type": "return_home"},
+	],
+}
+const DRONE_BLOCKS: Array = [
+	{
+		"type": "goto", "name": "前往",
+		"targets": ["enemy_base", "enemy_lab", "enemy_npc", "enemy_locked"],
+		"target_names": ["敌方基地", "敌方研究所", "敌方 NPC", "当前目标基地"],
+	},
+	{
+		"type": "wait", "name": "等待",
+		"values": [0.5, 1.0, 2.0, 3.0],
+	},
+	{
+		"type": "drop_bomb", "name": "投放航弹",
+		"whens": ["in_range", "now"],
+		"when_names": ["到达目标后", "立即"],
+	},
+	{
+		"type": "return_home", "name": "返航",
+	},
+]
 const AUTOPILOT_LOST_CHANCE := 0.7
 const AUTOPILOT_LOST_OFFSET := 70.0
 

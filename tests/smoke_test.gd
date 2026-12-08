@@ -37,6 +37,7 @@ func _run() -> void:
 	await _test_phase4_nav()
 	await _test_four_player_hud()
 	await _test_phase5_gathering()
+	await _test_drone_programming()
 	await _test_game_over_gamepad_return()
 	if failures == 0:
 		print("SMOKE RESULT: PASS")
@@ -243,6 +244,14 @@ func _step_frames(n: int, time_scale: float = 1.0) -> void:
 	Engine.time_scale = 1.0
 
 
+## 七阶段：无人机生产需要 25 秒；测试中走完生产计时。
+func _complete_drone_production(st: PlayerState) -> void:
+	st.drone_production_timer = 0.0
+	st.drone_production_total = 0.0
+	st.drone_ready = true
+	st.emit_changed()
+
+
 func _test_game_integration() -> void:
 	print("-- game integration --")
 	Session.setup_debug(2)
@@ -266,6 +275,15 @@ func _test_game_integration() -> void:
 
 	# 画面放大 1.5×（相机距离相对一阶段缩小到 2/3）
 	var rig0: PlayerRig = game.rigs[0]
+	# 七阶段：面板再次按打开键关闭（HUD 层逻辑）
+	rig0.hud.open_panel(PlayerHUD.PANEL_RESEARCH)
+	_check(rig0.hud.is_panel_open(), "研究面板可打开")
+	rig0.hud.toggle_panel(PlayerHUD.PANEL_RESEARCH)
+	_check(not rig0.hud.is_panel_open(), "再次按研究键关闭研究面板")
+	rig0.hud.open_panel(PlayerHUD.PANEL_OPS)
+	_check(rig0.hud.is_panel_open(), "作战面板可打开")
+	rig0.hud.toggle_panel(PlayerHUD.PANEL_OPS)
+	_check(not rig0.hud.is_panel_open(), "再次按作战键关闭作战面板")
 	_check(is_equal_approx(rig0.base_offset.y, 28.0), "相机高度 28（一阶段 42 的 2/3 → 岛屿放大 1.5×）")
 	_check(rig0.cursor_node != null, "手柄玩家有圆形光标节点")
 	_check(rig0.input.is_gamepad() == false, "键鼠玩家输入源正确")
@@ -387,9 +405,12 @@ func _test_game_integration() -> void:
 	_check(p0.cooldown >= 9.9, "落空射击同样进入装填")
 	await _step_frames(90, 12.0)
 	_check(p1.base_hp == hp_miss, "水平方位偏差过大时弩箭落空（无伤害）")
-	p0.ballista_level = 2
+	# Lv2 应升级原有弩炮设备，而不是新建第二座
+	var upgraded_node: Node3D = p0.ballista_nodes[0]
+	game.build_ballista(0)
+	_check(p0.ballista_level == 2, "弩炮升级到 Lv2")
 	_check(p0.ballista_damage() == 10, "弩炮 Lv2 伤害为 10")
-	p0.ballista_level = 1
+	_check(p0.ballista_nodes.size() == 1 and p0.ballista_nodes[0] == upgraded_node, "Lv2 升级原弩炮设备（未新建第二座）")
 
 	# 无人机生产线 / 航弹 / 远控
 	p0.add_resource("wood", 500)
@@ -399,16 +420,21 @@ func _test_game_integration() -> void:
 		p0.research[tech] = "done"
 	p0._refresh_research_states()
 	game.produce_drone(0)
-	_check(p0.drone_ready, "生产无人机主体")
+	_check(not p0.drone_ready and absf(p0.drone_production_timer - GameConst.DRONE_PRODUCTION_TIME) < 0.01, "无人机生产需要 %.0f 秒" % GameConst.DRONE_PRODUCTION_TIME)
+	_complete_drone_production(p0)
+	_check(p0.drone_ready, "生产无人机主体完成")
 	game.mount_bomb(0)
 	_check(p0.drone_has_bomb, "挂载无人机航弹")
 	_check(p0.available_controllers().has("remote"), "远控飞控可用")
-	# 编程飞控为占位模块：可研究/可选中，但不可发射
+	# 编程飞控：可研究；空程序会被拒绝，无人机主体保留
 	p0.research["drone_programmable"] = "done"
 	p0._refresh_research_states()
 	_check(p0.available_controllers().has("programmable"), "编程飞控可研究并出现在模块列表")
-	_check(game.launch_drone(0, {"controller": "programmable"}) == null, "编程飞控占位模块不可发射")
-	_check(p0.drone_ready, "占位模块发射失败后无人机主体保留")
+	var saved_program: Dictionary = p0.drone_program
+	p0.drone_program = {"name": "空", "repeat": 1, "blocks": []}
+	_check(game.launch_drone(0, {"controller": "programmable"}) == null, "空程序被拒绝发射")
+	p0.drone_program = saved_program
+	_check(p0.drone_ready, "程序无效时无人机主体保留")
 	# 通过作战面板发射：面板应自动关闭，随后方向输入才可控制无人机
 	p0.drone_controller = "remote"
 	rig0.hud.open_panel(PlayerHUD.PANEL_OPS)
@@ -461,6 +487,7 @@ func _test_game_integration() -> void:
 
 	# 远控无人机手动引爆航弹
 	game.produce_drone(0)
+	_complete_drone_production(p0)
 	game.mount_bomb(0)
 	var det_drone: Drone = game.launch_drone(0, {"controller": "remote", "has_bomb": true})
 	_check(det_drone != null, "发射可手动引爆的远控无人机")
@@ -472,6 +499,7 @@ func _test_game_integration() -> void:
 	_check(p0.drone == null, "引爆后无人机任务结束")
 	# 未挂载航弹不能引爆
 	game.produce_drone(0)
+	_complete_drone_production(p0)
 	var no_bomb_det: Drone = game.launch_drone(0, {"controller": "remote", "has_bomb": false})
 	var hp_det2: int = p1.base_hp
 	game.detonate_remote_drone(0)
@@ -482,6 +510,7 @@ func _test_game_integration() -> void:
 
 	# 未挂载航弹的无人机没有伤害
 	game.produce_drone(0)
+	_complete_drone_production(p0)
 	var no_bomb_drone: Drone = game.launch_drone(0, {"controller": "remote", "has_bomb": false})
 	_check(no_bomb_drone != null, "可发射未挂载航弹的无人机")
 	var hp_no_bomb: int = p1.base_hp
@@ -499,6 +528,7 @@ func _test_game_integration() -> void:
 	game._spawn_npc(1, true)
 	var npc_a: Node = p1.workers[0]
 	game.produce_drone(0)
+	_complete_drone_production(p0)
 	var npc_drone: Drone = game.launch_drone(0, {"controller": "remote", "has_bomb": true})
 	_check(npc_drone != null, "发射用于 NPC 接触测试的无人机")
 	npc_drone.global_position = npc_a.global_position + Vector3(0, 10, 0)
@@ -510,6 +540,7 @@ func _test_game_integration() -> void:
 
 	# 自动飞控：70% 飞丢（roll 0.1）→ 无伤害
 	game.produce_drone(0)
+	_complete_drone_production(p0)
 	game.mount_bomb(0)
 	var lost_drone: Drone = game.launch_drone(0, {"controller": "auto", "has_bomb": true, "lost_roll": 0.1})
 	_check(lost_drone != null and lost_drone.lost, "自动飞控 roll=0.1 判定飞丢")
@@ -523,6 +554,7 @@ func _test_game_integration() -> void:
 	p1.lab_alive = false
 	p1.workers.clear()
 	game.produce_drone(0)
+	_complete_drone_production(p0)
 	game.mount_bomb(0)
 	var hit_drone: Drone = game.launch_drone(0, {"controller": "auto", "has_bomb": true, "lost_roll": 0.99})
 	_check(hit_drone != null and not hit_drone.lost, "自动飞控 roll=0.99 未飞丢")
@@ -555,6 +587,7 @@ func _test_game_integration() -> void:
 	_check(p1.aa_cooldown_max() == 11.0, "每升一级发射冷却降低 2 秒（15 → 11）")
 	p1.sky_guard_cooldown = 0.0
 	game.produce_drone(0)
+	_complete_drone_production(p0)
 	game.mount_bomb(0)
 	var incoming: Drone = game.launch_drone(0, {"controller": "auto", "has_bomb": true, "lost_roll": 0.99})
 	incoming.global_position = p1.island.base_node.global_position + Vector3(40, 10, 0)
@@ -690,10 +723,18 @@ func _test_join_screen_back() -> void:
 	await process_frame
 	var back = scene.get_node_or_null("UI/Root/VBox/BackButton")
 	_check(back != null, "集结页有「返回主菜单」按钮")
-	_check(scene.get_node_or_null("UI/Root/Card") != null, "集结页使用圆角卡片布局")
+	var card = scene.get_node_or_null("UI/Root/Card")
+	_check(card != null, "集结页使用圆角卡片布局")
+	_check(card != null and (card as Control).mouse_filter == Control.MOUSE_FILTER_IGNORE, "集结页卡片不拦截鼠标点击")
 	_check(scene.has_method("_return_to_menu"), "集结页实现返回主菜单处理")
 	var hint: Label = scene.get_node_or_null("UI/Root/VBox/Hint")
 	_check(hint != null and hint.text.find("返回主菜单") >= 0, "集结页提示包含返回主菜单")
+	# 鼠标左键点击任意区域（含卡片区域）都应能加入
+	var click := InputEventMouseButton.new()
+	click.button_index = MOUSE_BUTTON_LEFT
+	click.pressed = true
+	scene._unhandled_input(click)
+	_check(scene.roster.player_count() == 1, "鼠标左键点击可加入队伍")
 	scene.queue_free()
 	await process_frame
 
@@ -969,6 +1010,63 @@ func _test_phase5_gathering() -> void:
 				emerged = true
 				break
 	_check(emerged, "采集后 NPC 离开矿场重新可见")
+	root.remove_child(game)
+	game.queue_free()
+	await process_frame
+	Session.reset()
+
+
+## 七阶段：积木编程数据/解释器/发射/投放框架测试。
+func _test_drone_programming() -> void:
+	print("-- drone block programming --")
+	var prog := DroneProgram.default_program()
+	_check(prog.validate() == "", "默认积木程序合法")
+	var json_text := prog.to_json()
+	var prog2 := DroneProgram.from_json(json_text)
+	_check(prog2.blocks.size() == prog.blocks.size() and prog2.repeat == prog.repeat, "积木程序 JSON 往返")
+	var bad := DroneProgram.from_dict({"name": "空", "repeat": 1, "blocks": []})
+	_check(bad.validate() != "", "空程序校验失败")
+
+	Session.setup_debug(2)
+	var game = load("res://scenes/game.tscn").instantiate()
+	root.add_child(game)
+	await process_frame
+	await process_frame
+	var p0: PlayerState = game.players[0]
+	var p1: PlayerState = game.players[1]
+	for tech in ["drone_factory", "drone_bomb", "drone_programmable"]:
+		p0.research[tech] = "done"
+	p0._refresh_research_states()
+	p0.add_resource("wood", 300)
+	p0.add_resource("iron", 300)
+	p0.add_resource("copper", 300)
+	game.produce_drone(0)
+	_complete_drone_production(p0)
+	game.mount_bomb(0)
+	p0.drone_controller = "programmable"
+	p0.drone_program = prog.to_dict()
+	# 通过作战面板打开积木程序并添加一块积木（框架 UI 路径）
+	game.open_program_panel(0)
+	_check(game.rigs[0].hud.current_panel() == PlayerHUD.PANEL_PROGRAM, "作战面板可打开积木程序面板")
+	var before_blocks: int = (DroneProgram.from_dict(p0.drone_program)).blocks.size()
+	game._program_confirm(0, 0)
+	var after_blocks: int = (DroneProgram.from_dict(p0.drone_program)).blocks.size()
+	_check(after_blocks == before_blocks + 1, "积木面板可添加积木")
+	game.rigs[0].hud.close_panel()
+	# 发射编程无人机，靠近敌基地后按积木投放航弹
+	var drone: Drone = game.launch_drone(0, {"controller": "programmable"})
+	_check(drone != null and drone.mode == "programmable", "编程飞控无人机可发射")
+	_check(drone != null and drone.program_runner != null, "编程无人机挂载积木解释器")
+	if drone != null:
+		drone.global_position = p1.island.base_node.global_position + Vector3(0, 10, 0)
+		var hp0: int = p1.base_hp
+		for i in range(20):
+			drone.step(0.1)
+		await process_frame
+		_check(p1.base_hp < hp0, "编程无人机按积木投放航弹造成伤害")
+		_check(not drone.has_bomb, "投放后航弹消耗")
+		drone.take_down()
+	await process_frame
 	root.remove_child(game)
 	game.queue_free()
 	await process_frame

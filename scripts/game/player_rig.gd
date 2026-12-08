@@ -99,6 +99,16 @@ func _process(delta: float) -> void:
 
 
 func _panel_input() -> void:
+	# 七阶段：面板打开时再次按对应键关闭（也是面板间切换）
+	if input.just("panel_research"):
+		_toggle_panel(PlayerHUD.PANEL_RESEARCH)
+		return
+	if input.just("panel_ops"):
+		_toggle_panel(PlayerHUD.PANEL_OPS)
+		return
+	if input.just("panel_resources"):
+		_toggle_panel(PlayerHUD.PANEL_RESOURCES)
+		return
 	var nav := input.nav_vector()
 	if hud.current_panel() == PlayerHUD.PANEL_AIM:
 		var side := input.nav_horizontal()
@@ -121,6 +131,15 @@ func _panel_input() -> void:
 	if input.just("menu"):
 		hud.close_panel()
 		game.toggle_menu()
+
+
+func _toggle_panel(mode: String) -> void:
+	if hud == null:
+		return
+	if hud.current_panel() == mode:
+		hud.close_panel()
+	else:
+		hud.open_panel(mode)
 
 
 func _actions() -> void:

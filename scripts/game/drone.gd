@@ -19,6 +19,11 @@ var elapsed := 0.0
 var target_index := -1
 var target_point := Vector3.ZERO
 
+## 七阶段：可编程飞控
+var program_runner: DroneProgramRunner = null
+var program_target := Vector3.ZERO
+var has_program_target := false
+
 var _steer := Vector2.ZERO
 var _spin := 0.0
 var _rotor: Node3D = null
@@ -32,13 +37,24 @@ func setup(p_game: Node, p_state: PlayerState, p_controller: String, p_has_bomb:
 	lost = p_lost
 	target_index = p_target_index
 	target_point = p_target_point
-	mode = "auto" if p_controller == "auto" else "remote"
+	match p_controller:
+		"remote":
+			mode = "remote"
+		"programmable":
+			mode = "programmable"
+		_:
+			mode = "auto"
 	global_position = p_from
 	var dir := Vector3(p_target_point.x - p_from.x, 0.0, p_target_point.z - p_from.z)
 	if dir.length() > 0.1:
 		heading = dir.normalized()
 	_build_visual()
 	visibility_setup()
+
+
+func setup_program(program: DroneProgram) -> void:
+	program_runner = DroneProgramRunner.new()
+	program_runner.setup(self, program)
 
 
 func visibility_setup() -> void:
@@ -83,8 +99,53 @@ func step(delta: float) -> void:
 		_rotor.rotation.y = _spin
 	if mode == "remote":
 		_step_remote(delta)
+	elif mode == "programmable":
+		_step_programmable(delta)
 	else:
 		_step_auto(delta)
+
+
+## 七阶段：程序控制飞行；具体积木由 DroneProgramRunner 推进。
+func _step_programmable(delta: float) -> void:
+	if program_runner == null:
+		_finish()
+		return
+	program_runner.tick(delta)
+	if not alive:
+		return
+	if elapsed >= GameConst.DRONE_MAX_LIFETIME:
+		finish_program()
+		return
+	if has_program_target:
+		var flat_target := Vector3(program_target.x, global_position.y, program_target.z)
+		if global_position.distance_to(flat_target) > 1.0:
+			var dir := flat_target - global_position
+			dir.y = 0.0
+			if dir.length() > 0.001:
+				heading = dir.normalized()
+			_move(delta)
+		else:
+			_hover(delta)
+	else:
+		_hover(delta)
+
+
+func _hover(_delta: float) -> void:
+	global_position.y = GameConst.DRONE_ALTITUDE + sin(elapsed * 2.5) * 0.4
+	rotation.y = atan2(heading.x, heading.z)
+
+
+func program_fly_to(point: Vector3) -> void:
+	program_target = point
+	has_program_target = true
+
+
+func program_hover() -> void:
+	has_program_target = false
+
+
+func finish_program() -> void:
+	_finish()
 
 
 func _step_remote(delta: float) -> void:

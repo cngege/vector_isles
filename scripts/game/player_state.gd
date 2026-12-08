@@ -50,6 +50,10 @@ var drone_ready := false
 var drone_has_bomb := false
 var drone_controller := ""
 var drone: Node = null
+var drone_production_timer := 0.0
+var drone_production_total := 0.0
+## 七阶段：无人机积木程序（JSON 字典，避免运行时执行任意代码）
+var drone_program: Dictionary = {}
 var sky_guard_cooldown := 0.0
 ## “苍穹”拦截弹：手动装填（三阶段）
 var aa_ammo := 0
@@ -71,6 +75,7 @@ func _ready() -> void:
 		resources[String(r["id"])] = int(r["start"])
 	for t in GameConst.RESEARCH_TECHS:
 		research[String(t["id"])] = "locked"
+	drone_program = GameConst.DRONE_PROGRAM_DEFAULT.duplicate(true)
 	_refresh_research_states()
 	set_process(true)
 
@@ -95,6 +100,11 @@ func _process(delta: float) -> void:
 			emit_changed()
 	if npc_spawn_timer > 0.0:
 		npc_spawn_timer = maxf(0.0, npc_spawn_timer - delta)
+	if drone_production_timer > 0.0:
+		drone_production_timer = maxf(0.0, drone_production_timer - delta)
+		if drone_production_timer == 0.0:
+			drone_ready = true
+			emit_changed()
 	if current_research != "":
 		_tick_research(delta)
 

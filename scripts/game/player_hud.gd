@@ -46,6 +46,7 @@ const PANEL_RESOURCES := "resources"
 const PANEL_RESEARCH := "research"
 const PANEL_OPS := "ops"
 const PANEL_AIM := "aim"
+const PANEL_PROGRAM := "program"
 
 
 class RadarView:
@@ -230,6 +231,8 @@ func _process(delta: float) -> void:
 		if _hit_flash:
 			_hit_flash.color = Color(1.0, 0.12, 0.1, _hit_time * 0.7)
 	if _panel and _panel.visible:
+		if _panel_mode == PANEL_PROGRAM and _panel_rows.size() != _row_count(_panel_mode):
+			_rebuild_panel()
 		_refresh_panel()
 	if _radar_panel and _radar_panel.visible:
 		_update_radar(delta)
@@ -536,9 +539,11 @@ func _row_count(mode: String) -> int:
 		PANEL_RESEARCH:
 			return GameConst.RESEARCH_TECHS.size()
 		PANEL_OPS:
-			return 6
+			return 7
 		PANEL_AIM:
 			return 4
+		PANEL_PROGRAM:
+			return 4 + mini(program_blocks().size() + 1, GameConst.DRONE_PROGRAM_MAX_BLOCKS) + 3
 		_:
 			return 7
 
@@ -553,9 +558,11 @@ func _refresh_panel() -> void:
 			_panel_title.text = "作战面板 · 弩炮与无人机"
 		PANEL_AIM:
 			_panel_title.text = "弩炮瞄准"
+		PANEL_PROGRAM:
+			_panel_title.text = "无人机积木程序"
 		_:
 			_panel_title.text = "我的物资"
-	var selectable := _panel_mode == PANEL_RESEARCH or _panel_mode == PANEL_OPS
+	var selectable := _panel_mode == PANEL_RESEARCH or _panel_mode == PANEL_OPS or _panel_mode == PANEL_PROGRAM
 	for i in range(_panel_rows.size()):
 		var prefix := "▶ " if i == _selected and selectable else "   "
 		(_panel_rows[i] as Label).text = prefix + _row_text(_panel_mode, i)
@@ -571,6 +578,8 @@ func _refresh_panel() -> void:
 			_panel_footer.text = ("上下选择 · 回车 执行 · Backspace 关闭" if kb else "十字键选择 · A 执行 · B 关闭")
 		elif _panel_mode == PANEL_AIM:
 			_panel_footer.text = ("↑↓ 仰角 · ←→ 方位 · 回车 发射 · Backspace 取消" if kb else "↑↓ 仰角 · ←→ 方位 · A 发射 · B 取消")
+		elif _panel_mode == PANEL_PROGRAM:
+			_panel_footer.text = ("上下选择 · 回车 添加/修改 · Backspace 关闭" if kb else "十字键选择 · A 添加/修改 · B 关闭")
 		else:
 			_panel_footer.text = ("按 Tab 关闭" if kb else "按 BACK 关闭")
 	if _aim_preview != null and is_instance_valid(_aim_preview):
@@ -605,6 +614,8 @@ func _row_text(mode: String, i: int) -> String:
 			return _ops_row_text(i)
 		PANEL_AIM:
 			return _aim_row_text(i)
+		PANEL_PROGRAM:
+			return _program_row_text(i)
 		_:
 			return _resources_row_text(i)
 
@@ -704,6 +715,41 @@ func _ballista_origin() -> Vector3:
 	return state.island.base_node.global_position
 
 
+## 积木程序数据（HUD 只读展示；修改由 GameManager 的 _program_confirm 完成）
+func program_data() -> Dictionary:
+	if state == null or state.drone_program.is_empty():
+		return GameConst.DRONE_PROGRAM_DEFAULT.duplicate(true)
+	return state.drone_program
+
+
+func program_object() -> DroneProgram:
+	return DroneProgram.from_dict(program_data())
+
+
+func program_blocks() -> Array:
+	return program_object().blocks
+
+
+func _program_row_text(i: int) -> String:
+	var prog := program_object()
+	var shown := mini(prog.blocks.size() + 1, GameConst.DRONE_PROGRAM_MAX_BLOCKS)
+	if i < 4:
+		var names := ["＋ 前往（敌方基地）", "＋ 等待 1 秒", "＋ 投放航弹（到达后）", "＋ 返航"]
+		return names[i]
+	if i < 4 + shown:
+		var idx := i - 4
+		if idx < prog.blocks.size():
+			return "   %d. %s" % [idx + 1, prog.block_text(prog.blocks[idx])]
+		return "   ＋ 空位（从上方积木库添加）"
+	match i - (4 + shown):
+		0:
+			return "循环次数：%d 次" % prog.repeat
+		1:
+			return "删除最后一块积木"
+		_:
+			return "清空程序"
+
+
 func _resources_row_text(i: int) -> String:
 	if i < GameConst.RESOURCES.size():
 		var r: Dictionary = GameConst.RESOURCES[i]
@@ -727,16 +773,20 @@ func _ops_row_text(i: int) -> String:
 	match i:
 		0:
 			if state.ballista_level >= GameConst.BALLISTA_MAX_LEVEL:
-				return "建造弩炮：已满级 Lv.%d" % state.ballista_level
+				return "弩炮：已满级 Lv.%d" % state.ballista_level
 			if not state.tech_done("ballista"):
 				return "建造弩炮：需先研究「弩炮图纸」"
 			var cost: Dictionary = state.next_ballista_cost()
-			return "建造弩炮 Lv.%d：[%s]" % [state.ballista_level + 1, state.cost_text(cost)]
+			if state.ballista_level <= 0:
+				return "建造弩炮 Lv.1：[%s]" % state.cost_text(cost)
+			return "升级弩炮 Lv.%d：[%s]" % [state.ballista_level + 1, state.cost_text(cost)]
 		1:
 			if not state.tech_done("drone_factory"):
 				return "生产无人机主体：需研究「无人机生产线发射塔」"
 			if state.drone != null and is_instance_valid(state.drone):
 				return "生产无人机主体：已有无人机在执行任务"
+			if state.drone_production_timer > 0.0:
+				return "无人机生产中：还需 %.0f 秒" % state.drone_production_timer
 			if state.drone_ready:
 				return "生产无人机主体：已生产完成（待发射）"
 			return "生产无人机主体：[%s]" % state.cost_text(GameConst.DRONE_BODY_COST)
@@ -759,24 +809,30 @@ func _ops_row_text(i: int) -> String:
 				"remote":
 					label = "远控飞控（雷达 30×30）"
 				"programmable":
-					label = "编程飞控（占位，编程输入未开放）"
+					label = "编程飞控（积木）"
 			return "飞控模块：%s（%s 切换）" % [label, key_name("confirm")]
 		4:
 			if state.drone != null and is_instance_valid(state.drone):
 				return "发射无人机：任务执行中"
+			if state.drone_production_timer > 0.0:
+				return "发射无人机：生产中（还需 %.0f 秒）" % state.drone_production_timer
 			if not state.drone_ready:
 				return "发射无人机：请先生产主体"
 			if state.drone_controller == "":
 				return "发射无人机：请先选择飞控模块"
 			if state.drone_controller == "programmable":
-				return "发射无人机：编程飞控为占位模块，暂不可发射"
+				return "发射编程无人机（%d 块积木 · 循环 %d 次）" % [program_blocks().size(), program_object().repeat]
 			return "发射无人机：准备就绪（%s 发射）" % key_name("confirm")
-		_:
+		5:
 			if not state.tech_done("sky_guard"):
 				return "装填拦截弹：需研究「苍穹」防卫系统"
 			if state.aa_ammo >= GameConst.AA_MAX_AMMO:
 				return "装填拦截弹：已满 %d/%d" % [state.aa_ammo, GameConst.AA_MAX_AMMO]
 			return "装填拦截弹：[%s]  当前 %d/%d（冷却 %.0f 秒/弹）" % [state.cost_text(GameConst.INTERCEPTOR_COST), state.aa_ammo, GameConst.AA_MAX_AMMO, state.aa_cooldown_max()]
+		_:
+			if not state.tech_done("drone_programmable"):
+				return "编写无人机程序：需研究「无人机编程飞控」"
+			return "编写无人机程序（%d 块 · 循环 %d 次）" % [program_blocks().size(), program_object().repeat]
 
 
 # ---------------------------------------------------------------- 雷达

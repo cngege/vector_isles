@@ -254,10 +254,27 @@ static func add_sky_guard(island: Island, state: PlayerState) -> Node3D:
 
 static func add_ballista(island: Island, level: int) -> Node3D:
 	var positions: Array = GameConst.BALLISTA_OFFSETS
-	var pos: Vector3 = positions[clampi(level - 1, 0, positions.size() - 1)]
 	var ballista := Node3D.new()
 	ballista.name = "Ballista_%d" % level
-	ballista.position = pos
+	ballista.position = positions[clampi(level - 1, 0, positions.size() - 1)]
+	_build_ballista(ballista, island, level)
+	island.add_child(ballista)
+	Visibility.apply_layers(ballista, island.layer_mask)
+	return ballista
+
+
+## 升级已有弩炮设备：清除旧模型，在原地重建 Lv2 外观（不新建第二座弩炮）。
+static func upgrade_ballista(ballista: Node3D, island: Island, level: int) -> void:
+	if ballista == null or not is_instance_valid(ballista):
+		return
+	for child in ballista.get_children():
+		child.free()
+	ballista.name = "Ballista_%d" % level
+	_build_ballista(ballista, island, level)
+	Visibility.apply_layers(ballista, island.layer_mask)
+
+
+static func _build_ballista(ballista: Node3D, island: Island, level: int) -> void:
 	var color: Color = island.owner_state.color if island.owner_state else Color.WHITE
 	var metal := Color(0.42, 0.44, 0.47)
 	# 底座平台
@@ -308,10 +325,15 @@ static func add_ballista(island: Island, level: int) -> Node3D:
 	# 小旗
 	MeshKit.cylinder(ballista, 0.04, 0.04, 2.0, 4, Vector3(1.35, 2.6, -1.3), LIGHT_METAL)
 	MeshKit.box(ballista, Vector3(0.7, 0.42, 0.04), Vector3(1.7, 3.35, -1.3), color)
+	# Lv2：加固护甲、金色饰环、双绞盘（视觉升级，不新增设备）
+	if level >= 2:
+		MeshKit.box(ballista, Vector3(2.9, 0.25, 0.2), Vector3(0, 1.1, 1.95), color.lightened(0.25))
+		MeshKit.box(ballista, Vector3(0.2, 1.5, 0.2), Vector3(-2.0, 1.65, 0.2), color.lightened(0.15), Vector3(0, 0, -12))
+		MeshKit.box(ballista, Vector3(0.2, 1.5, 0.2), Vector3(2.0, 1.65, 0.2), color.lightened(0.15), Vector3(0, 0, 12))
+		for side in [-1.0, 1.0]:
+			MeshKit.cylinder(ballista, 0.32, 0.32, 0.16, 10, Vector3(side * 1.55, 0.95, 0), Color(0.92, 0.74, 0.28))
+		MeshKit.box(ballista, Vector3(3.2, 0.2, 0.3), Vector3(0, 1.65, -0.9), Color(0.92, 0.74, 0.28))
 	MeshKit.label3d(ballista, "弩炮 Lv.%d" % level, Vector3(0, 4.6, 0), color, 48)
-	island.add_child(ballista)
-	Visibility.apply_layers(ballista, island.layer_mask)
-	return ballista
 
 
 # ---------------------------------------------------------------- 细节点缀工具
