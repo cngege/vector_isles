@@ -1,7 +1,36 @@
 class_name IslandBuilder
 extends RefCounted
-## 随机岛屿生成器：低多边形地形 + 建筑 + 资源节点。
+## 随机岛屿生成器：层叠剪纸（paper-cut）岛屿 + 建筑 + 资源节点。
 ## 岛屿本身按需求在对局开始时随机生成；天空盒/海面等固定元素放在编辑器场景中。
+##
+## 剪纸岛层结构（岛屿局部坐标，自下而上）：
+##   y=-3.00 RockBase      2–3 层同心「纸岩」剪影圆盘（暗蓝灰，扇贝剪口），只露岛缘深色剪影
+##   y=-0.55 ShoreFoam     浪花环：内圈 r*1.06 / 外圈 r*1.13，纸白 + 浅青两层扇贝波浪剪口
+##   y=-0.22 ShoreSand     沙岸纸层（半径 r*1.0，奶油沙色，向下挤出 0.18 侧壁，外缘剪口波浪）
+##   y= 0.00 Terrain       中心大草盘：顶面 y=0（建筑/树/单位照旧站在 y=0），外缘向下挤出 0.12
+##   y=+0.01 GrassInnerA/B 2 圈同心草色纸环（r 0.30–0.62–0.86），每环垫深紫剪边
+##   y=+0.02 PaperDetails  草丛 / 小花 / 圆石扁平小纸片（合并为单个网格）
+## 中心 r<0.30r 保持空旷（基地在中心），纸层高度差只有 0.01 级别，不影响导航与建筑落位。
+
+## 剪纸配色（与 docs/DESIGN.md「剪纸视觉风格」一致）
+const C_ROCK_DARK := Color("#20323E")
+const C_ROCK_MID := Color("#2C4450")
+const C_ROCK_LIGHT := Color("#3A5560")
+const C_SAND := Color("#E9D6A8")
+const C_SAND_EDGE := Color("#C9B183")
+const C_GRASS_DEEP := Color("#3E6B3E")
+const C_GRASS_MID := Color("#5C8F4A")
+const C_GRASS_LIGHT := Color("#7FAF5B")
+const C_GRASS_BRIGHT := Color("#9CC96F")
+## 主草盘底色：比深草略亮一档，纸层之间的色阶差靠草环体现（避免大草盘过暗压掉建筑）
+const C_GRASS_BASE := Color("#467544")
+const C_FOAM := Color("#EDF3E9")
+const C_FOAM_INNER := Color("#9FD0CC")
+const C_LEAF_DEEP := Color("#2F6B45")
+const C_LEAF_MID := Color("#3F8354")
+const C_LEAF_LIGHT := Color("#58A061")
+const C_TRUNK := Color("#7A5230")
+const C_FLOWER := Color("#F3D36B")
 
 static func build(index: int, center: Vector3, radius: float, rng: RandomNumberGenerator, state: PlayerState, layer_mask: int) -> Island:
 	var island := Island.new()
@@ -14,6 +43,8 @@ static func build(index: int, center: Vector3, radius: float, rng: RandomNumberG
 
 	_add_terrain(island, radius, rng)
 	_add_rock_base(island, radius)
+	_add_shore_foam(island, radius)
+	_add_shore_sand(island, radius)
 	island.base_node = Buildings.add_base(island, state)
 	state.lab_node = Buildings.add_research_lab(island, state)
 
@@ -46,6 +77,9 @@ static func build(index: int, center: Vector3, radius: float, rng: RandomNumberG
 		var local := mine_pos + Vector3(rng.randf_range(-1.6, 1.6), 0.0, rng.randf_range(-1.6, 1.6))
 		island.resource_nodes.append(_add_ore(island, local, GameConst.RES_COPPER, rng))
 
+	# 岛面细节纸片放在建筑占位确定之后，才能避开建筑（纯视觉，消耗独立的伪随机，不动地图 rng）
+	_add_paper_details(island, radius, sites)
+
 	Visibility.apply_layers(island, layer_mask)
 	# 导航网格（环形，中间基地挖空），供 NPC 寻路
 	Buildings.add_navigation(island)
@@ -57,85 +91,129 @@ static func build(index: int, center: Vector3, radius: float, rng: RandomNumberG
 	return island
 
 
-# ---------------------------------------------------------------- 地形
+# ---------------------------------------------------------------- 地形（剪纸草盘）
 
+## 中心大草盘 + 2 圈同心草色纸环。恰好消耗 2 次 rng.randf_range（seed_a / seed_b），
+## 其余剪口参数全部由它们派生，保证地图随机序列不变。
 static func _add_terrain(island: Island, radius: float, rng: RandomNumberGenerator) -> void:
-	var rings := 7
-	var segs := 48
 	var seed_a: float = rng.randf_range(0.0, 10.0)
 	var seed_b: float = rng.randf_range(0.0, 10.0)
-	var grass := Color(0.223529, 0.462745, 0.254902)
-	var sand := Color(0.780392, 0.72549, 0.529412)
+	var ink := MeshKit.PAPER_INK
 
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	# 主草盘：顶面 y=0，外缘向下挤出 0.12 的深色侧壁（剪纸的「纸厚」）
+	MeshKit.add_disc(st, Vector3.ZERO, radius, 22, 0.020, seed_a, 0.12, C_GRASS_BASE, ink, 176)
 
-	var ring_pts: Array = []
-	var ring_cols: Array = []
-	for r in range(1, rings + 1):
-		var t: float = float(r) / float(rings)
-		var row_pts: Array = []
-		var row_cols: Array = []
-		for s in range(segs):
-			var ang: float = TAU * float(s) / float(segs)
-			var wobble: float = 1.0 + 0.075 * sin(ang * 3.0 + seed_a) + 0.045 * sin(ang * 7.0 + seed_b)
-			var rad: float = radius * t * wobble
-			var height: float = 0.55 * sin(t * PI) * (0.65 + 0.35 * sin(ang * 2.0 + seed_a))
-			row_pts.append(Vector3(cos(ang) * rad, height, sin(ang) * rad))
-			var mix_k: float = clampf((0.9 - t) / 0.18, 0.0, 1.0)
-			row_cols.append(sand.lerp(grass, mix_k))
-		ring_pts.append(row_pts)
-		ring_cols.append(row_cols)
-
-	for s in range(segs):
-		var s2: int = (s + 1) % segs
-		_tri(st, Vector3.ZERO, grass, ring_pts[0][s], ring_cols[0][s], ring_pts[0][s2], ring_cols[0][s2])
-	for r in range(rings - 1):
-		for s in range(segs):
-			var s2: int = (s + 1) % segs
-			_tri(st, ring_pts[r][s], ring_cols[r][s], ring_pts[r + 1][s2], ring_cols[r + 1][s2], ring_pts[r][s2], ring_cols[r][s2])
-			_tri(st, ring_pts[r][s], ring_cols[r][s], ring_pts[r + 1][s], ring_cols[r + 1][s], ring_pts[r + 1][s2], ring_cols[r + 1][s2])
+	# 两圈同心草色纸环：每环 = 同色系更深色剪边垫底（稍大）+ 草色纸环，抬 0.006–0.012 形成纸层台阶
+	# 剪边用深绿/深草而不是纯深紫，避免俯视时草盘像画了黑线（深紫只留给岛缘纸厚侧壁）
+	# 外环（草中色）
+	MeshKit.add_ring(st, Vector3(0.0, 0.006, 0.0), radius * 0.875, radius * 0.60, 26, 0.016, seed_b, 0.0, C_GRASS_DEEP.darkened(0.35), C_GRASS_DEEP.darkened(0.35), 208)
+	MeshKit.add_ring(st, Vector3(0.0, 0.010, 0.0), radius * 0.862, radius * 0.60, 26, 0.016, seed_b, 0.010, C_GRASS_MID, C_GRASS_DEEP, 208)
+	# 内环（草浅色；内径 0.34r，中心 r<0.30r 留空给基地）
+	MeshKit.add_ring(st, Vector3(0.0, 0.016, 0.0), radius * 0.632, radius * 0.33, 18, 0.020, seed_a * 1.7, 0.0, C_GRASS_MID.darkened(0.30), C_GRASS_MID.darkened(0.30), 144)
+	MeshKit.add_ring(st, Vector3(0.0, 0.020, 0.0), radius * 0.620, radius * 0.33, 18, 0.020, seed_a * 1.7, 0.010, C_GRASS_LIGHT, C_GRASS_MID, 144)
 
 	var terrain := MeshInstance3D.new()
 	terrain.name = "Terrain"
 	terrain.mesh = st.commit()
-	var mat := StandardMaterial3D.new()
-	mat.vertex_color_use_as_albedo = true
-	mat.vertex_color_is_srgb = true
-	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	mat.roughness = 0.95
-	terrain.material_override = mat
+	terrain.material_override = MeshKit.paper_vertex_material()
 	island.add_child(terrain)
-
-
-static func _tri(st: SurfaceTool, a: Vector3, ca: Color, b: Vector3, cb: Color, c: Vector3, cc: Color) -> void:
-	st.set_normal(Vector3.UP)
-	st.set_color(ca)
-	st.add_vertex(a)
-	st.set_normal(Vector3.UP)
-	st.set_color(cb)
-	st.add_vertex(b)
-	st.set_normal(Vector3.UP)
-	st.set_color(cc)
-	st.add_vertex(c)
 
 
 static func _add_rock_base(island: Island, radius: float) -> void:
 	var rock := MeshInstance3D.new()
 	rock.name = "RockBase"
-	var cyl := CylinderMesh.new()
-	cyl.top_radius = radius * 0.98
-	cyl.bottom_radius = radius * 0.5
-	cyl.height = 14.0
-	cyl.radial_segments = 32
-	rock.mesh = cyl
-	rock.material_override = MeshKit.material(Color(0.145098, 0.176471, 0.211765), 0.0, 0.95)
-	rock.position = Vector3(0.0, -7.0, 0.0)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	# 3 层同心「纸岩」圆盘：半径 r*1.10 → r*1.06，自下而上逐层收小，只露出岛缘深色剪影
+	MeshKit.add_disc(st, Vector3(0.0, -3.0, 0.0), radius * 1.10, 15, 0.030, 0.4, 1.4, C_ROCK_DARK, C_ROCK_DARK, 120)
+	MeshKit.add_disc(st, Vector3(0.0, -2.0, 0.0), radius * 1.075, 13, 0.026, 1.9, 1.2, C_ROCK_MID, C_ROCK_DARK, 104)
+	MeshKit.add_disc(st, Vector3(0.0, -1.1, 0.0), radius * 1.045, 11, 0.020, 3.1, 0.5, C_ROCK_LIGHT, C_ROCK_MID, 88)
+	rock.mesh = st.commit()
+	rock.material_override = MeshKit.paper_vertex_material()
 	island.add_child(rock)
+
+
+## 浪花环：纸白 + 浅青两层扇贝波浪剪口，是「剪纸海浪」的关键。
+## 两圈都贴着海面（y≈-1.0），从岛缘向外露出 1.5–2.5 个单位的扇贝浪口。
+static func _add_shore_foam(island: Island, radius: float) -> void:
+	var foam := MeshInstance3D.new()
+	foam.name = "ShoreFoam"
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	# 外圈（r*1.13）浅青扇贝环：先垫一圈深色剪影
+	MeshKit.add_ring(st, Vector3(0.0, -1.10, 0.0), radius * 1.160, radius * 1.00, 30, 0.034, 0.6, 0.0, MeshKit.PAPER_INK, MeshKit.PAPER_INK, 240)
+	MeshKit.add_ring(st, Vector3(0.0, -1.09, 0.0), radius * 1.135, radius * 1.00, 30, 0.034, 0.6, 0.0, C_FOAM_INNER, C_FOAM_INNER, 240)
+	# 内圈（r*1.06）纸白扇贝环：压在外圈之上，形成「两层纸浪」
+	MeshKit.add_ring(st, Vector3(0.0, -1.06, 0.0), radius * 1.090, radius * 0.96, 26, 0.042, 2.2, 0.0, MeshKit.PAPER_INK, MeshKit.PAPER_INK, 208)
+	MeshKit.add_ring(st, Vector3(0.0, -1.05, 0.0), radius * 1.065, radius * 0.96, 26, 0.042, 2.2, 0.0, C_FOAM, C_FOAM, 208)
+	foam.mesh = st.commit()
+	foam.material_override = MeshKit.paper_vertex_material()
+	island.add_child(foam)
+
+
+## 沙岸纸层：奶油沙色，外缘剪口波浪，向下挤出侧壁（暗沙边），压在浪花环之上。
+static func _add_shore_sand(island: Island, radius: float) -> void:
+	var sand := MeshInstance3D.new()
+	sand.name = "ShoreSand"
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	MeshKit.add_disc(st, Vector3(0.0, -0.62, 0.0), radius * 1.045, 24, 0.018, 1.2, 0.40, C_SAND, C_SAND_EDGE, 192)
+	sand.mesh = st.commit()
+	sand.material_override = MeshKit.paper_vertex_material()
+	island.add_child(sand)
+
+
+## 岛面细节：草丛 / 小花 / 圆石扁平小纸片，合并为一个网格（1 个 draw call）。
+## 位置在 r 0.5–0.95 的环带内，避开建筑占位；使用独立的伪随机，不消耗地图 rng。
+static func _add_paper_details(island: Island, radius: float, sites: Array) -> void:
+	var detail := MeshInstance3D.new()
+	detail.name = "PaperDetails"
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var placed := 0
+	for i in range(40):
+		# 独立伪随机（黄金角 + 位置哈希），不触碰地图随机序列
+		var ang: float = float(i) * 2.399963 + float(island.index) * 0.7
+		var t: float = 0.5 + 0.45 * fposmod(float(i) * 0.618034 + 0.17, 1.0)
+		var local := Vector3(cos(ang) * radius * t, 0.0, sin(ang) * radius * t)
+		if _site_clearance(local, 0.8, sites, 0.4) < 0.0:
+			continue
+		placed += 1
+		var kind: int = i % 5
+		var y: float = 0.026
+		match kind:
+			0, 1:
+				# 草丛：三根扇形排开的草叶纸片
+				for k in range(3):
+					var a: float = ang + float(k) * 0.5 - 0.5
+					MeshKit.add_flat_leaf(st, local + Vector3(cos(a) * 0.16, y, sin(a) * 0.16), 0.62, 0.17, a, C_GRASS_BRIGHT if k == 1 else C_GRASS_MID)
+			2:
+				# 小花：暖黄圆片 + 深紫花心
+				MeshKit.add_flat_ngon(st, local + Vector3(0.0, y, 0.0), 0.26, 6, ang, C_FLOWER)
+				MeshKit.add_flat_ngon(st, local + Vector3(0.0, y + 0.004, 0.0), 0.10, 5, ang, MeshKit.PAPER_INK)
+			3:
+				# 圆石：暗紫灰五边形 + 浅色小石片
+				MeshKit.add_flat_ngon(st, local + Vector3(0.0, y, 0.0), 0.42, 5, ang, C_ROCK_LIGHT)
+				MeshKit.add_flat_ngon(st, local + Vector3(0.32, y, 0.14), 0.22, 5, ang + 0.6, C_ROCK_MID)
+			_:
+				# 深色小草丛（压在草环上形成剪影）
+				for k in range(3):
+					var a: float = ang + float(k) * 0.42 - 0.42
+					MeshKit.add_flat_leaf(st, local + Vector3(cos(a) * 0.14, y, sin(a) * 0.14), 0.52, 0.14, a, C_GRASS_DEEP)
+	if placed > 0:
+		detail.mesh = st.commit()
+		detail.material_override = MeshKit.paper_vertex_material()
+		island.add_child(detail)
+	else:
+		detail.free()
 
 
 # ---------------------------------------------------------------- 资源节点
 
+## 层叠剪纸树：扁平木色树干纸筒 + 3 片水平放置的波浪边纸片树冠（直径 2.2→1.6→1.0，逐层抬高）。
+## rng 消耗次数保持 2 次（先 scale、后 rotation.y），避免打乱地图随机序列。
 static func _add_tree(island: Island, local: Vector3, rng: RandomNumberGenerator) -> ResourceNode:
 	var node := ResourceNode.new()
 	node.setup(GameConst.RES_WOOD, GameConst.TREE_AMOUNT, false, true)
@@ -144,11 +222,28 @@ static func _add_tree(island: Island, local: Vector3, rng: RandomNumberGenerator
 	var visual := Node3D.new()
 	visual.name = "Visual"
 	node.add_child(visual)
-	MeshKit.cylinder(visual, 0.16, 0.26, 2.0, 6, Vector3(0, 1.0, 0), Color(0.352941, 0.247059, 0.156863))
-	var leaf_base := Color(0.145098, 0.431373, 0.203922)
+
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var ink := MeshKit.PAPER_INK
+	# 树干：扁平木色纸筒（半径 0.11 ≈ 宽 0.22，高 1.9）
+	MeshKit.add_tube(st, Vector3(0.0, 0.0, 0.0), 0.11, 1.9, 6, C_TRUNK, C_TRUNK.darkened(0.15))
+	# 树冠：3 片水平波浪边纸片，深→浅交替；每片下面垫一圈稍大的深紫衬底（纸片投影/剪边）
+	var radii: Array = [1.10, 0.80, 0.50]
+	var heights: Array = [2.2, 2.9, 3.5]
+	# 顶层用中色而非最浅色：受光叠加后最浅色会过亮发白，纸层色阶读不出来
+	var colors: Array = [C_LEAF_DEEP, C_LEAF_MID, C_LEAF_MID.lightened(0.12)]
 	for k in range(3):
-		var rad: float = 1.55 - k * 0.35
-		MeshKit.cylinder(visual, 0.0, rad, 1.7, 7, Vector3(0, 2.35 + k * 0.95, 0), leaf_base.lightened(k * 0.06))
+		var y: float = heights[k]
+		var r: float = radii[k]
+		MeshKit.add_disc(st, Vector3(0.0, y - 0.02, 0.0), r + 0.09, 9 - k, 0.11, float(k) * 1.3, 0.02, ink, ink, 54)
+		MeshKit.add_disc(st, Vector3(0.0, y, 0.0), r, 9 - k, 0.11, float(k) * 1.3, 0.05, colors[k], colors[k].darkened(0.25), 54)
+	var mi := MeshInstance3D.new()
+	mi.name = "PaperTree"
+	mi.mesh = st.commit()
+	mi.material_override = MeshKit.paper_vertex_material()
+	visual.add_child(mi)
+
 	var s: float = rng.randf_range(0.85, 1.3)
 	visual.scale = Vector3(s, s, s)
 	visual.rotation.y = rng.randf_range(0.0, TAU)

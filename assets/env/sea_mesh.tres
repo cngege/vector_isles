@@ -2,3 +2,5 @@
 
 [resource]
 size = Vector2(900, 900)
+subdivide_width = 48
+subdivide_depth = 48

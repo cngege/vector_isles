@@ -175,14 +175,15 @@ researching --(研究所被摧毁)--> available（进度取消）
 
 ## 12. 确定性验证
 
-`tests/smoke_test.gd`（headless `--script`，当前 **351 项断言**）覆盖：集结规则、资源/研究状态机、研究所摧毁与修复、
+`tests/smoke_test.gd`（headless `--script`，当前 **366 项断言**）覆盖：集结规则、资源/研究状态机、研究所摧毁与修复、
 随机岛屿/资源刷新、可见性规则、共享环境资源、NPC 刷新上限与最后一名补充、**NPC 导航网格/寻路路径/6 名 NPC 分散站位**、
 弩炮研究门槛与 5/10 伤害、弩炮瞄准面板/弹道预览数据/命中与落空/从设备位置发射、无人机生产/航弹/自动飞控 70% 飞丢（注入 lost_roll）/
 远控雷达 900 格与设备像素/接触伤害/无航弹无伤害/手动引爆、苍穹 15 秒冷却与升级（11 秒）/手动装填与弹药消耗/
 拦截无人机与弩箭、低血量与受击反馈、**按键提示按设备区分**、**手柄 A 点击菜单/开关/暂停菜单**、
 淘汰缩略与游戏结束画面、结算画面、主菜单左右布局与设置页、**屏幕震动/缩放上限/伤害飘字**、
 暂停菜单、相机 1.5×、分屏/HUD 归属、**建筑占位多种子不重叠**、**林场/矿场无限可采**、
-**弩炮每图随机固定命中角/初始不命中/装填角度重置**、**发电厂 Lv1–3/建筑原地升级/25·20·15 秒/每秒耗木/缺木暂停**、**苍穹无电不工作**。
+**弩炮每图随机固定命中角/初始不命中/装填角度重置**、**发电厂 Lv1–3/建筑原地升级/25·20·15 秒/每秒耗木/缺木暂停**、**苍穹无电不工作**、
+**剪纸视觉风格（纸感材质参数、海面 ShaderMaterial、岛屿纸层节点与可见性、建筑纸片投影/TiltFrame/发电厂等级标签、darken 淘汰回归）**。
 
 场景级验证（Godot MCP `run_scene` 截图）：`tests/preview_phase2.tscn`（远控雷达/低血量/爆炸）、
 `tests/preview_phase3_aim.tscn`（瞄准面板 + 弹道可视化）、`tests/preview_phase3_elim.tscn`（淘汰缩略）、
@@ -190,6 +191,7 @@ researching --(研究所被摧毁)--> available（进度取消）
 `tests/preview_phase4_4p.tscn`（4 人分屏紧凑 HUD + 瞄准面板）、
 `tests/preview_phase5_mine.tscn`（矿场内部采集）、`tests/preview_phase5_buildings.tscn`（细化建筑模型）、
 `tests/preview_phase7_program.tscn`（积木编程）、`tests/preview_phase7_ballista.tscn`（Lv2 弩炮）、`tests/preview_phase8_power.tscn`（发电厂 Lv3）、
+`tests/preview_paper_world.tscn`（剪纸岛缘/海岸纸层与扇贝纸浪，镜头拉远）、
 `scenes/main_menu.tscn`（左选项右 Logo + 设置页）。
 
 ## 13. 弩炮瞄准 · 装填与经济（三~六阶段）
@@ -347,7 +349,85 @@ researching --(研究所被摧毁)--> available（进度取消）
 - 发电厂：研究「发电厂」/升级 I/II（1–3 级），岛屿生成并原地升级发电厂建筑；`power_plant_level` 决定无人机生产时间
   （25/20/15 秒）；生产期间每秒消耗 1 木头，缺木暂停；未研究发电厂不能生产无人机、苍穹不发射。
 
-## 31. 明确的边界假设
+## 32. 剪纸视觉风格（paper-cut / layered-cardstock diorama）
+
+世界（海洋 / 天空 / 岛屿 / 树 / 远景岛 / 建筑）统一改为层叠剪纸风格：**平涂色块、硬边、无写实渐变、无塑料高光、
+阶梯纸层、扇贝/波浪剪口、纸片投影、深紫描边**。建筑按 32.5 做纸雕化；单位/无人机/弹道沿用同一套纸感材质
+（`MeshKit.material`），几何仍为低多边形原语。
+
+### 32.1 配色（`island_builder.gd` 常量 / `paper_sea.gdshader` uniform）
+
+| 用途 | 色值 |
+|------|------|
+| 海 | 深 `#123B4A`、中 `#1C5A66`、浅 `#2A7880`、纸白浪花 `#EDF3E9` |
+| 天空 | 顶 `#8FCFD8`、地平线 `#F4EAD4`、底部 `#123B4A` |
+| 岩石/岛底 | `#20323E`、`#2C4450`、`#3A5560` |
+| 沙岸 | `#E9D6A8`、暗沙边 `#C9B183` |
+| 草地 | 深 `#3E6B3E`、中 `#5C8F4A`、浅 `#7FAF5B`、亮 `#9CC96F` |
+| 树冠 | `#2F6B45`、`#3F8354`、`#58A061`；树干 `#7A5230` |
+| 纸片描边/投影 | `#2A2436`（`MeshKit.PAPER_INK`，与 UI 主题深紫一致） |
+
+### 32.2 岛屿纸层结构（岛屿局部坐标）
+
+| y | 节点 | 说明 |
+|---|------|------|
+| -3.0 / -2.0 / -1.1 | `RockBase` | 3 层同心「纸岩」圆盘，半径 r*1.10 → r*1.075 → r*1.045，只露岛缘深色剪影 |
+| -1.09 / -1.05 | `ShoreFoam` | 浪花环：外圈 r*1.135 浅青 + 内圈 r*1.065 纸白，扇贝波浪剪口，各垫一圈深紫剪边 |
+| -0.62 | `ShoreSand` | 沙岸纸层，半径 r*1.045，向下挤出 0.40 暗沙侧壁 |
+| 0.00 | `Terrain` | 中心大草盘，顶面 y=0（建筑/树/单位照旧站在 y=0），外缘挤出 0.12 深色侧壁；含 2 圈同心草环（0.86r / 0.62r，各抬 0.01 并垫深紫剪边），中心 r<0.33r 留空给基地 |
+| +0.026 | `PaperDetails` | 草丛 / 小花 / 圆石扁平小纸片，合并为单个网格 |
+
+- 每层都写进同一个 `SurfaceTool`（顶点色平涂），**一层 = 一个 draw call**；整岛新增约 6.2k 三角面。
+- 纸层高度差只有 0.01 级别，阴影贴图分辨不出，因此「纸片投影」用**垫在下面、稍大的深紫纸片**实现
+  （`add_ring/add_disc` 的 ink 垫层），而不是靠阴影。
+- 绕序约定：纸面材质 `cull_mode = DISABLED`，背面法线会被翻转；顶面必须按「俯视顺时针」写，
+  否则纸面会被从下方打光而发黑（见 `mesh_kit.gd` 剪纸几何原语注释）。
+- 随机序列不变：`_add_terrain` 仍恰好消耗 2 次 `rng.randf_range`（seed_a/seed_b，剪口参数全部派生）；
+  `_add_tree` 仍恰好 2 次（先 scale、后 rotation.y）；`PaperDetails` 使用独立伪随机（黄金角 + 位置哈希），
+  不触碰地图 rng。
+
+### 32.3 海面 shader（`assets/env/paper_sea.gdshader`）
+
+- 世界坐标 + `TIME` 驱动 8 步往复色序的硬边纸带（深→浅→深），层界用 `step()` 硬切 +
+  重复半圆**扇贝弧**（`scallop_arc()`：`sqrt(1-f²)`，顶部圆、两端尖，比 `abs(sin())` 的 V 形更接近剪刀剪口）
+  + 低频蜿蜒；绝对层号寻界，天然无接缝。
+- 靠近镜头一侧是「上层纸」：其剪口带纸白浪花边（部分层界才有，白边宽度再做一次小扇贝），
+  压在下一层纸上的地方画深紫投影。
+- `render_mode specular_disabled`、不透明、粗糙度 1.0；网格 `subdivide 48×48` 做轻微顶点起伏；
+  **不逐帧改网格**。远处按距离降饱和（纸雾感）。
+
+### 32.4 天空 / 光照 / 雾 / 远景
+
+- `procedural_sky_material.tres`：纸感平涂（top `#8FCFD8` / horizon `#F4EAD4` / ground_horizon `#4E8A86` / ground_bottom `#123B4A`）。
+- `environment.tres`：深度雾（纸雾色 `#EADFC8`，`fog_density 0.0016`，`depth_begin 80`，`depth_end 420`）拉开远近纸层；
+  色调映射改线性（`tonemap_mode = 0`）避免高光压缩把草色洗白。
+- `Sun`：暖色 `#FFF3DA`、energy 1.2、`shadow_enabled`（纸片阴影感），三个场景同步。
+- 远景装饰岛 `DecoIslandA/B`：4 层剪纸叠岛 + 小树剪影的 `ArrayMesh`（`assets/env/deco_island_mesh.tres`，
+  由 `tests/gen_deco_island_mesh.gd` 生成，材质改顶点色平涂），对局中推远缩小，不抢主体。
+
+### 32.5 建筑纸雕（基地 / 研究所 / 生产线 / 苍穹 / 发电厂 / 弩炮 / 林场 / 矿场）
+
+- 每座建筑 = **1 个合并 `SurfaceTool` 网格**（`material_override = MeshKit.paper_vertex_material()`，顶点色平涂，
+  1 个 draw call）+ 少量独立发光件（`MeshKit.emissive`，energy 1.2–1.6）+ 底部 `PaperShadow` 纸片投影
+  （`MeshInstance3D`，`#2A2436`、alpha≈0.20、双面、y=0.035、不投影）。
+- 纸片层语言与岛屿一致：大块纸片两层错位、下层深 15–25% 并外扩 0.05–0.12 当剪边；屋顶/檐口/平台/圆顶都是
+  层叠纸片；剪影可辨「城堡 / 圆顶实验楼 / 发射台+龙门吊 / 防空塔+双发射管 / 厂房+烟囱 / 木制弩车 / 木屋+圆木 / 洞口+矿车」。
+- 弩炮保留 `TiltFrame` 节点（-18° 前倾），弓架网格放在其子节点 `PaperBow` 内；`upgrade_ballista()` /
+  `upgrade_power_plant()` 清子节点重建逻辑不变，Lv2 金色加固件与发电厂等级件（烟囱/涡轮/指示灯数量）保留。
+- 建筑仍在 y=0 地面、footprint 基本不变；主材质均为 StandardMaterial3D，淘汰玩家的 `Island.darken()` 继续生效。
+
+### 32.6 性能取舍
+
+- 每岛新增三角面约 6.2k（上限 2 万），新增 MeshInstance3D 5 个（`RockBase`/`ShoreFoam`/`ShoreSand`/
+  `PaperDetails` + 每棵树 1 个），细节纸片全部合并进单网格；建筑由几十个 MeshInstance 压成每座 1 个合并网格，
+  draw call 反而下降。
+- 未使用 `next_pass` 描边 shader（多一遍 pass 在 4 人分屏下代价高），剪边靠顶点色垫层实现。
+- 实测（编辑器 debug 构建、Forward Mobile、开 vsync）：2 人局平均 71 FPS（1% low 62）；
+  4 人紧凑分屏平均 65 FPS（1% low 58，≈60 封顶）。均高于 55 / 45 目标，1% low 也稳定在 58+。
+  4 人局唯一明显卡顿是首发帧的 shader/pipeline 编译（一次性）。
+- `PaperShadow` 是 alpha 透明件且不投影，只提供「纸片贴在岛面」的视觉锚点，不参与任何碰撞/寻路。
+
+## 33. 明确的边界假设
 
 - 本地分屏固定 2-4 人：分屏布局分支、配色数组、集结槽位按 ≤4 硬编码；新增人数需扩展这些位置。
 - 导航网格是平面环形：只挖空中央基地平台，树木/矿石/建筑不参与避障（NPC 可穿过树木）；NPC 未使用

@@ -5,4 +5,15 @@
 [resource]
 background_mode = 2
 sky = ExtResource("1_sky")
-tonemap_mode = 2
+ambient_light_source = 3
+ambient_light_color = Color(0.86, 0.88, 0.9, 1)
+ambient_light_energy = 0.42
+tonemap_mode = 0
+fog_enabled = true
+fog_mode = 1
+fog_light_color = Color(0.917647, 0.87451, 0.784314, 1)
+fog_density = 0.0016
+fog_depth_begin = 80.0
+fog_depth_end = 420.0
+fog_depth_curve = 1.0
+fog_sky_affect = 0.0

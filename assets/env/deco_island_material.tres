@@ -1,5 +1,10 @@
 [gd_resource type="StandardMaterial3D" format=3]
 
 [resource]
-albedo_color = Color(0.180392, 0.376471, 0.239216, 1)
-roughness = 0.95
+cull_mode = 2
+vertex_color_use_as_albedo = true
+vertex_color_is_srgb = true
+metallic = 0.0
+roughness = 1.0
+diffuse_mode = 3
+specular_mode = 2

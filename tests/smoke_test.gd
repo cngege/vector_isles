@@ -28,6 +28,8 @@ func _run() -> void:
 	_test_island_and_resource_respawn()
 	_test_visibility_and_input_rules()
 	_test_shared_environment()
+	_test_paper_art_style()
+	await _test_paper_buildings()
 	_test_autopilot_rule()
 	_test_gamepad_mapping()
 	await _test_main_menu_settings()
@@ -250,6 +252,97 @@ func _test_shared_environment() -> void:
 		var sea := scene.get_node_or_null("Sea") as MeshInstance3D
 		_check(sea != null and sea.mesh != null, "%s 含固定海面网格" % scene_path)
 		scene.free()
+
+
+# ---------------------------------------------------------------- 剪纸视觉风格
+
+func _test_paper_art_style() -> void:
+	print("-- paper art style --")
+	# 1) 海面：层叠剪纸 shader + game.tscn 的 Sea 使用 ShaderMaterial
+	_check(ResourceLoader.exists("res://assets/env/paper_sea.gdshader"), "海面剪纸 shader 资源存在")
+	var game_scene: PackedScene = load("res://scenes/game.tscn")
+	var game_node: Node = game_scene.instantiate()
+	var sea := game_node.get_node_or_null("Sea") as MeshInstance3D
+	_check(sea != null and sea.material_override is ShaderMaterial, "game.tscn 的 Sea 使用剪纸 ShaderMaterial")
+	game_node.free()
+
+	# 2) 岛屿纸层结构：Terrain（MeshInstance3D）+ ShoreFoam / ShoreSand，且 Terrain 用 StandardMaterial3D
+	var st := PlayerState.new()
+	root.add_child(st)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4242
+	var island := IslandBuilder.build(0, Vector3.ZERO, 26.0, rng, st, Visibility.island_layer(0))
+	root.add_child(island)
+	var terrain := island.get_node_or_null("Terrain") as MeshInstance3D
+	var foam := island.get_node_or_null("ShoreFoam") as MeshInstance3D
+	var sand := island.get_node_or_null("ShoreSand") as MeshInstance3D
+	_check(terrain != null and terrain.mesh != null, "岛屿含 Terrain 草盘网格")
+	_check(terrain != null and terrain.material_override is StandardMaterial3D, "Terrain 使用 StandardMaterial3D（darken 仍生效）")
+	_check(foam != null and sand != null, "岛屿含 ShoreFoam 浪花环与 ShoreSand 沙岸纸层")
+
+	# 3) 新增纸层节点拿到岛层 mask（可见性不变量未被破坏）
+	_check(foam != null and sand != null and foam.layers == island.layer_mask and sand.layers == island.layer_mask, "浪花环/沙岸拿到本岛渲染层")
+
+	# 4) 纸感材质：无高光、粗糙度 ≥ 0.9、无金属
+	var paper := MeshKit.material(Color(1, 1, 1))
+	_check(paper is StandardMaterial3D and paper.roughness >= 0.9 and paper.metallic == 0.0, "MeshKit.material 为纸感材质（roughness≥0.9、metallic=0）")
+
+	# 5) 淘汰变暗仍生效：Terrain 的材质被 darken() 换成更暗的副本
+	var before: Color = (terrain.material_override as StandardMaterial3D).albedo_color
+	island.darken()
+	var after: Color = (terrain.material_override as StandardMaterial3D).albedo_color
+	_check(after.get_luminance() < before.get_luminance(), "darken() 仍会把纸面材质变暗（%.3f → %.3f）" % [before.get_luminance(), after.get_luminance()])
+
+	root.remove_child(island)
+	island.queue_free()
+	root.remove_child(st)
+	st.queue_free()
+
+
+## 剪纸建筑：每座建筑有纸片投影/合并纸片网格，且淘汰变暗仍生效。
+func _test_paper_buildings() -> void:
+	print("-- paper buildings --")
+	Session.setup_debug(2)
+	var game = load("res://scenes/game.tscn").instantiate()
+	root.add_child(game)
+	await process_frame
+	await process_frame
+	var p0: PlayerState = game.players[0]
+	var island: Island = p0.island
+	# 1) 基地/研究所/林场/矿场：都有半透明 PaperShadow 纸片投影，且主体是合并纸片网格
+	var shadows_ok := true
+	for b in [island.base_node, island.lab_node, island.lumber_camp, island.mine_camp]:
+		var shadow := (b as Node).get_node_or_null("PaperShadow") as MeshInstance3D
+		if shadow == null or not (shadow.material_override is StandardMaterial3D) or (shadow.material_override as StandardMaterial3D).albedo_color.a >= 1.0:
+			shadows_ok = false
+	_check(shadows_ok, "基地/研究所/林场/矿场都有半透明 PaperShadow 纸片投影")
+	var castle := island.base_node.get_node_or_null("PaperCastle") as MeshInstance3D
+	var lab := island.lab_node.get_node_or_null("PaperLab") as MeshInstance3D
+	_check(castle != null and lab != null and castle.material_override is StandardMaterial3D and lab.material_override is StandardMaterial3D, "基地/研究所主体为合并纸片网格 + StandardMaterial3D")
+	# 2) 淘汰变暗仍生效（主材质被 darken() 换成更暗副本）
+	var castle_before: Color = (castle.material_override as StandardMaterial3D).albedo_color
+	island.darken()
+	var castle_after: Color = (castle.material_override as StandardMaterial3D).albedo_color
+	_check(castle_after.get_luminance() < castle_before.get_luminance(), "darken() 仍会让建筑主材质变暗")
+	# 3) 弩炮：保留 TiltFrame 子节点（剪纸弓架挂点）与 PaperShadow
+	var ballista: Node3D = Buildings.add_ballista(island, 2)
+	_check(ballista.get_node_or_null("TiltFrame") != null and ballista.get_node_or_null("PaperShadow") != null, "剪纸弩炮保留 TiltFrame 与纸片投影")
+	_check(ballista.get_node_or_null("PaperBallista") != null, "弩炮底盘为合并纸片网格")
+	# 4) 生产线/苍穹/发电厂：纸片投影存在，发电厂保留等级标签
+	Buildings.add_drone_pad(island, p0)
+	Buildings.add_sky_guard(island, p0)
+	var plant: Node3D = Buildings.add_power_plant(island, 3)
+	var plant_ok: bool = plant.get_node_or_null("PaperShadow") != null and plant.get_node_or_null("PaperPowerPlant") != null
+	var label_ok := false
+	for child in plant.get_children():
+		if child is Label3D and String((child as Label3D).text).find("Lv.3") >= 0:
+			label_ok = true
+	_check(island.drone_pad_node.get_node_or_null("PaperShadow") != null and island.sky_guard_node.get_node_or_null("PaperShadow") != null, "生产线/苍穹都有纸片投影")
+	_check(plant_ok and label_ok, "发电厂有合并纸片网格 + 等级标签 Lv.3")
+	root.remove_child(game)
+	game.queue_free()
+	await process_frame
+	Session.reset()
 
 
 # ---------------------------------------------------------------- 自动飞控概率

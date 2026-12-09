@@ -3,6 +3,9 @@
 Godot 4.7 制作的 **3D 场景 + 2.5D 玩法** 本地分屏即时战略游戏（2-4 人）。
 玩家各占一座随机岛屿：采集木材/铁/铜 → 在研究所解锁科技 → 建弩炮（手动瞄准）、生产无人机（自动/远控/编程飞控 + 航弹）→ 跨海摧毁其他玩家基地。
 “苍穹”防卫系统可拦截抵近的无人机与弩箭；对局结束进入结算画面。
+世界采用**层叠剪纸（paper-cut）**视觉风格：海面是重复半圆扇贝纸浪，岛屿是草盘/沙岸/浪花/纸岩一层层叠出来的，
+基地、研究所、生产线、苍穹、发电厂、弩炮、林场、矿场都做成了纸雕造型（每座建筑一个合并纸片网格 + 纸片投影），
+详见 [docs/DESIGN.md](docs/DESIGN.md) 第 32 节。
 
 ## 运行方式
 
@@ -100,6 +103,7 @@ Godot 4.7 制作的 **3D 场景 + 2.5D 玩法** 本地分屏即时战略游戏�
 | **七阶段** | **无人机生产 25 秒** | `DRONE_PRODUCTION_TIME=25`；HUD 显示剩余时间，完整计时后才能挂弹/发射 |
 | **八阶段** | **岛屿建筑不重叠** | `IslandBuilder` 先登记基地/研究所/生产线/苍穹/发电厂/弩炮预留位（`building_sites`），林场/矿场/树木在空位中寻找位置，避免矿场压在无人机生产线上 |
 | **八阶段后续** | **积木编辑器重排/选中块操作** | 积木面板改为 4 行积木库 + 积木区 + 6 行动作区：上移/下移/复制插入/删除选中块；←→（A/D）重排选中块且光标跟随；footer 显示选中块序号与参数文本 |
+| **八阶段后续** | **层叠剪纸视觉风格（世界 + 建筑）** | 海洋改为重复半圆扇贝纸浪 shader；岛屿改为草盘/草环/沙岸/浪花/纸岩多层剪纸岛；基地/研究所/生产线/苍穹/发电厂/弩炮/林场/矿场全部纸雕化（每座建筑 1 个合并纸片网格 + 半透明 PaperShadow 投影）；详见 `docs/DESIGN.md` 第 32 节 |
 | **八阶段** | **林场/矿场不会无资源可采** | 树木与矿脉改为 `infinite` 无限可采；采集速度略缩短（树 1.1 秒、矿场 2.0 秒） |
 | **八阶段** | **弩炮固定随机命中角** | 每张地图为发射者随机生成固定偏移（8–22°）；初始瞄准不会直接命中；装填时当前角度重置为 0°/45°，必须重新校准 |
 | **八阶段** | **发电厂 1–3 级** | 新研究「发电厂」+ 升级 I/II；岛屿出现/升级发电厂建筑；无人机生产需发电厂，生产时每秒消耗 1 木头，Lv1/2/3 生产 25/20/15 秒 |
@@ -148,7 +152,7 @@ scripts/game/           对局主控、岛屿/建筑/导航、网格工具、玩
                         资源点、相机/HUD、弩炮弹道、爆炸、无人机、拦截导弹
 assets/env/             共享环境资源（Environment/Sky/海面/远景岛）
 assets/theme/           中文字体主题
-tests/                  smoke_test.gd（351 项断言）+ 视觉预览场景（phase2/3/4/5/6/7/8）
+tests/                  smoke_test.gd（366 项断言）+ 视觉预览场景（phase2/3/4/5/6/7/8）
 docs/                   阶段需求、设计要求、设计说明、改良建议、开发指南、MCP、截图
 addons/ziva_agent       编辑器 AI 助手插件（不影响游戏运行）
 ```
@@ -159,7 +163,7 @@ addons/ziva_agent       编辑器 AI 助手插件（不影响游戏运行）
 & '<godot>' --headless --path '<project-dir>' --script 'res://tests/smoke_test.gd'
 ```
 
-当前 **351 项断言 PASS / 0 FAIL**（连续多次 headless 运行稳定，stderr 无错误），覆盖：集结规则、资源/研究状态机、研究所摧毁与修复、随机岛屿与资源刷新、
+当前 **366 项断言 PASS / 0 FAIL**（连续多次 headless 运行稳定，stderr 无错误），覆盖：集结规则、资源/研究状态机、研究所摧毁与修复、随机岛屿与资源刷新、
 可见性、NPC 刷新/上限/最后补充、**NPC 导航网格与寻路路径、6 名 NPC 分散站位（多模型显示）**、
 弩炮研究门槛/伤害（Lv1=5/Lv2=10）/瞄准面板/**俯视+侧视弹道预览/10 秒装填/每箭耗材/重新瞄准**、无人机生产/航弹/自动飞控 70%/远控雷达/
 接触/手动引爆、苍穹 15 秒冷却与升级/手动装填、**按键提示按设备区分**、**手柄 A 点击菜单/开关/暂停菜单**、
@@ -173,7 +177,8 @@ addons/ziva_agent       编辑器 AI 助手插件（不影响游戏运行）
 `tests/preview_phase3_elim.tscn`（淘汰缩略）、`tests/preview_phase3_end.tscn`（结算）、
 `tests/preview_phase4_nav.tscn`（**6 名 NPC 分散采集**）、`tests/preview_phase4_4p.tscn`（**4 人分屏紧凑 HUD + 瞄准面板**）、
 `tests/preview_phase5_mine.tscn`（**矿场内部采集**）、`tests/preview_phase5_buildings.tscn`（**细化建筑模型轮播**）、
-`tests/preview_phase6_4p.tscn`（4 人分屏）、`tests/preview_phase7_program.tscn`（**积木编程面板**）、`tests/preview_phase7_ballista.tscn`（**Lv2 弩炮升级**）、`tests/preview_phase8_power.tscn`（**发电厂 Lv3**）。
+`tests/preview_phase6_4p.tscn`（4 人分屏）、`tests/preview_phase7_program.tscn`（**积木编程面板**）、`tests/preview_phase7_ballista.tscn`（**Lv2 弩炮升级**）、`tests/preview_phase8_power.tscn`（**发电厂 Lv3**）、
+`tests/preview_paper_world.tscn`（**剪纸岛缘/海岸纸层与扇贝纸浪**）。
 
 ## 已知限制
 
