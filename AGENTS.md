@@ -1,0 +1,113 @@
+# AI / 新开发者接管说明（vector-isles）
+
+> 任何新接手的 AI 或开发者，先按顺序读：
+> 1. 本文件
+> 2. [README.md](README.md)（玩法、操作、阶段对照、数值）
+> 3. [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)（架构、编码规范、测试/导出流程）
+> 4. [docs/MCP.md](docs/MCP.md)（Godot MCP 连接方法）
+> 5. [docs/DESIGN.md](docs/DESIGN.md)（设计决策与边界）
+>
+> 当前进度：一到八阶段 + HUD 精简已完成；测试 **307 项断言 PASS / 0 FAIL**；Git 最新提交见 `git log -1`。
+
+---
+
+## 1. 项目快照
+
+| 项 | 值 |
+|---|---|
+| 游戏 | 《矢量群岛：飞控战争》本地分屏 3D/2.5D 即时战略，2–4 人 |
+| 引擎 | Godot **4.7.2 stable mono**；项目是**纯 GDScript**，未使用 C# |
+| 渲染 | Forward Mobile，Windows D3D12；窗口 1440×810 |
+| Godot 可执行文件 | `D:\noinstall\Godot_v4.7.2-stable_mono_win64\Godot_v4.7.2-stable_mono_win64.exe` |
+| 项目路径 | `D:\GodotEngineGame\vector_isles` |
+| 主场景 | `res://scenes/main_menu.tscn` |
+| 导出预设 | `Windows Desktop` → `exe/vector-isles.exe` |
+| 版本控制 | Git；`.godot/`、`exe/`、`.dsh/` 等已忽略 |
+
+---
+
+## 2. 环境与命令
+
+```powershell
+$godot = 'D:\noinstall\Godot_v4.7.2-stable_mono_win64\Godot_v4.7.2-stable_mono_win64.exe'
+$proj  = 'D:\GodotEngineGame\vector_isles'
+
+# 运行编辑器
+& $godot --path $proj --editor
+
+# 导入（新增 class_name / 字体 / 截图后必须执行）
+& $godot --headless --path $proj --import
+
+# 确定性测试（提交前必须跑；期望 307 PASS / 0 FAIL、stderr 无错误）
+& $godot --headless --path $proj --script 'res://tests/smoke_test.gd'
+
+# 导出 Windows
+& $godot --headless --path $proj --export-release 'Windows Desktop' "$proj\exe\vector-isles.exe"
+
+# 构建冒烟（退出码 0）
+Start-Process "$proj\exe\vector-isles.exe" -ArgumentList '--headless','--quit-after','5' -Wait
+```
+
+- `--import` 时如果 Godot 编辑器正开着 Ziva 插件，可能出现 `ziva_agent` DLL 复制/加载错误；这是编辑器锁文件导致的插件噪声，不等于脚本错误。关掉编辑器再导入即可。
+- 新增 `class_name` 后不导入会报 “Identifier not declared”；先 `--import`。
+- 用 `read` / `edit` / `write` 工具改文本文件。**不要用 PowerShell `Set-Content`/`Get-Content -Raw` 改源码**：本机 PowerShell 默认编码曾把中文文档写成乱码。
+
+---
+
+## 3. MCP（Godot 编辑器内工具）
+
+- 已配置 **Ziva MCP**：`streamable-http`，`http://127.0.0.1:7012/api/mcp`，工具超时 300000ms；仓库根目录 `.mcp.json` 可直接被 Claude Code 等客户端使用。
+- 前提：Godot 编辑器打开本项目，且 Ziva 插件已启用；MCP 服务由编辑器内插件提供，编辑器关闭则不可用。
+- DSH 侧插件：`@local/ziva-mcp`，源码在项目外 `D:\GodotEngineGame\dsh-plugins\ziva-mcp`（`cordis.patch.yml` 内含 endpoint）。
+- 其他 MCP 客户端（Claude Desktop/Codex/Cursor 等）可把上面的 URL 配成 HTTP/streamable-http server；字段名因客户端而异。
+- 不可用时的兜底：所有验证都能用上面的 Godot CLI/headless 完成；MCP 只是方便编辑场景/截图/读取运行错误。
+- 排障：先看编辑器 Ziva 面板是否在线；必要时在 DSH 里禁用再启用 `@local/ziva-mcp`；端口/配置变化以 `cordis.patch.yml` 为准。
+
+详见 [docs/MCP.md](docs/MCP.md)。
+
+---
+
+## 4. 开发规范（强制）
+
+1. **纯 GDScript**：不引入 Lua/JS/Python/自定义脚本运行时，不新增 GDExtension（Ziva 插件本身除外，它不参与游戏运行）。
+2. **数据驱动**：资源/科技/无人机积木等优先放 `scripts/core/game_const.gd`，不要散落魔法数字。
+3. **命名**：`class_name` 用 PascalCase；变量/函数/信号 snake_case；常量 UPPER_SNAKE；UI/注释用中文，保持现有风格。
+4. **节点路径稳定**：`scenes/main_menu.tscn`、`join_screen.tscn`、`game.tscn` 的既有节点路径被测试和脚本依赖；改结构要同步改脚本/测试。
+5. **每个功能必配测试**：在 `tests/smoke_test.gd` 增加断言；视觉功能补 `tests/preview_*.tscn`；改 UI 后更新 `docs/screenshots/`。
+6. **分屏不变量**：每玩家一个 `SubViewport`+相机；`Visibility` 层级控制可见性；共享同一 `World3D`；不要改成各玩家独立世界。
+7. **无物理依赖**：项目用直接位置更新/导航网格，不要恢复 Jolt/物理体来实现移动。
+8. **手柄**：所有面键逻辑走 `GamepadMap`（Switch Pro 自动交换 AB/XY）；菜单/面板要保留键鼠与手柄两套可达路径。
+9. **UI 风格**：沿用 `assets/theme/ui_theme.tres` + `UIStyle/UIBackdrop` 的薄荷绿+深紫卡通风格；字体/参考素材鸣谢见 `docs/CREDITS.md`，不要移除鸣谢。
+10. **文档同步**：功能变更更新 README 阶段表/数值、DESIGN 对应章节、测试数量（307→新数字）。
+11. **提交卫生**：不要提交 `.godot/`、`exe/`、`*.pck`、`.dsh/`、`.acl-recovery/`、临时 `~*.dll`；已有历史入库的 `.converge/` 不要继续扩展或新增；提交前 `git status --short` 应为空（除已忽略文件）。
+12. **完成标准**：测试通过 + 构建可启动 + README/DESIGN/测试数同步 + 截图（若 UI）+ Git 提交；报告里写清实际运行命令与结果，不要声称未执行的验证。
+
+---
+
+## 5. 关键架构不变量
+
+- `scripts/core/`: `GameConst` 数值/研究表/建筑位置、`GameSession` 名单、`Visibility` 渲染层、`PlayerInputSource` 设备输入、`GamepadMap` 面键映射。
+- `scripts/game/`: `GameManager` 对局唯一命令入口（研究/建造/发射/采集/结算）；`PlayerState` 资源/科技/冷却/程序；`IslandBuilder` 随机岛+建筑占位；`Buildings` 模型构建；`Worker` 寻路/采集；`Drone`/`DroneProgramRunner` 无人机；`PlayerHUD`/`PlayerRig` 分屏 UI/相机。
+- `scripts/ui/`: 主菜单/设置、集结、暂停、UI 主题工具。
+- 玩家只能看到公共层 + 自己岛屿层；跨玩家攻击特效使用双方层。
+- 游戏结束/返回主菜单使用 deferred 切场景 + 输入缓冲，勿改回同步 `change_scene`。
+
+---
+
+## 6. 当前进度
+
+- 一到八阶段完成：随机岛/采集/研究/弩炮瞄准与装填/无人机三种飞控/苍穹/分屏/结算/UI 重制/积木编程框架/建筑防重叠/无限资源/发电厂/弩炮随机校准。
+- 最近一轮：左上角 HUD 只留岛名+血条，其余状态合并「我的物资」。
+- 已知限制：积木编程为框架版（6 块、无嵌套条件/变量/分享码）；无音效/联机/AI；林场/矿场无限资源；发电厂不会被摧毁；弩炮命中偏移需试射校准。
+- 推荐下一步：积木重排/参数面板、条件积木、遥测条、多弹挂架、平衡与 4 人试玩；见 `docs/DRONE_PROGRAMMING.md` 与 `docs/IMPROVEMENTS-phase4.md`。
+
+---
+
+## 7. 接手检查清单
+
+- [ ] 读 README / DEVELOPMENT / DESIGN / MCP
+- [ ] 跑一次 headless 测试，确认 307 PASS
+- [ ] 打开编辑器，确认 Ziva MCP 在线（若需要场景/截图工具）
+- [ ] `git status` 干净，确认最新提交
+- [ ] 新增功能先加/改测试，再改代码
+- [ ] 完成后跑测试 + 导出冒烟 + 更新文档 + 提交

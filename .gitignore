@@ -11,6 +11,8 @@ exe/
 .dsh/
 .vscode/
 .idea/
+.acl-recovery/
+~*.dll
 
 # 系统与编辑器临时文件
 Thumbs.db

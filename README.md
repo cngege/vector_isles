@@ -138,6 +138,8 @@ Godot 4.7 制作的 **3D 场景 + 2.5D 玩法** 本地分屏即时战略游戏�
 ## 目录结构
 
 ```
+AGENTS.md               AI/新开发者接管入口（命令、规范、MCP、清单）
+CLAUDE.md               Claude Code 等 AI 的入口（指向 AGENTS.md）
 scenes/                 三个固定场景（主菜单/集结/对局）+ 共享环境资源
 scripts/core/           常量数值表、跨场景名单、可见性规则、玩家输入源
 scripts/ui/             主菜单（含设置）、集结、集结名单逻辑、暂停菜单
@@ -146,7 +148,7 @@ scripts/game/           对局主控、岛屿/建筑/导航、网格工具、玩
 assets/env/             共享环境资源（Environment/Sky/海面/远景岛）
 assets/theme/           中文字体主题
 tests/                  smoke_test.gd（307 项断言）+ 视觉预览场景（phase2/3/4/5/6/7/8）
-docs/                   阶段需求、设计要求、设计说明、改良建议、截图
+docs/                   阶段需求、设计要求、设计说明、改良建议、开发指南、MCP、截图
 addons/ziva_agent       编辑器 AI 助手插件（不影响游戏运行）
 ```
 
@@ -198,3 +200,11 @@ addons/ziva_agent       编辑器 AI 助手插件（不影响游戏运行）
 
 项目已执行 `git init` 并提交基线；`.gitignore` 忽略 `.godot/`、`exe/`、`*.pck`、`.dsh/` 等构建/本地文件。
 导出构建用 `godot --export-release "Windows Desktop" exe/vector-isles.exe` 重新生成。
+
+## 开发与 AI 接管
+
+- **AI/新开发者入口**：[AGENTS.md](AGENTS.md)（项目快照、命令、规范、MCP、接手检查清单）
+- **开发指南**：[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)（架构、编码/测试/导出规范、常见坑）
+- **Godot MCP 连接**：[docs/MCP.md](docs/MCP.md)（Ziva MCP endpoint、其他 AI 客户端接入、排障）；仓库根目录 `.mcp.json` 可直接被识别 MCP 的客户端使用
+- **Claude Code 等**：[CLAUDE.md](CLAUDE.md) 指向 AGENTS.md
+- 其他 AI 可以基于以上文件 + Git 历史接管；`.dsh/` 内的本机 agent 配置不入库，不随仓库传递。
