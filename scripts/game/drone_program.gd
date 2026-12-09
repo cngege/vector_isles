@@ -43,6 +43,40 @@ static func from_json(text: String) -> DroneProgram:
 	return from_dict(parsed)
 
 
+## 积木重排：把 from 处的积木移到 to 位置（0-based）。越界或 from == to 时返回 false 且不改动。
+func move_block(from: int, to: int) -> bool:
+	if from < 0 or from >= blocks.size():
+		return false
+	if to < 0 or to >= blocks.size():
+		return false
+	if from == to:
+		return false
+	var block: Dictionary = blocks[from]
+	blocks.remove_at(from)
+	blocks.insert(to, block)
+	return true
+
+
+## 在 at 位置插入一块积木（at 允许 0..blocks.size()）；已满上限时返回 false。积木会先深拷贝。
+func insert_block(at: int, block: Dictionary) -> bool:
+	if at < 0 or at > blocks.size():
+		return false
+	if blocks.size() >= GameConst.DRONE_PROGRAM_MAX_BLOCKS:
+		return false
+	if String(block.get("type", "")) == "":
+		return false
+	blocks.insert(at, block.duplicate(true))
+	return true
+
+
+## 删除 at 处的积木（0-based）；越界返回 false。
+func remove_block(at: int) -> bool:
+	if at < 0 or at >= blocks.size():
+		return false
+	blocks.remove_at(at)
+	return true
+
+
 ## 返回空字符串表示合法，否则返回错误提示。
 func validate() -> String:
 	if blocks.is_empty():

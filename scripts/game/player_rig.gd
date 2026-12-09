@@ -124,6 +124,10 @@ func _panel_input() -> void:
 		return
 	if nav.y != 0:
 		hud.nav(nav.y)
+	if hud.current_panel() == PlayerHUD.PANEL_PROGRAM:
+		var side := input.nav_horizontal()
+		if side != 0:
+			game.program_move_selected(state.index, side)
 	if input.just("confirm"):
 		game.on_panel_confirm(state.index)
 	if input.just("close"):

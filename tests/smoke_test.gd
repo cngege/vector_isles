@@ -39,6 +39,7 @@ func _run() -> void:
 	await _test_phase5_gathering()
 	await _test_power_plant_and_production()
 	await _test_drone_programming()
+	await _test_drone_program_editing()
 	await _test_game_over_gamepad_return()
 	if failures == 0:
 		print("SMOKE RESULT: PASS")
@@ -1016,6 +1017,24 @@ func _test_four_player_hud() -> void:
 		_check(vp_rect.encloses(hud0._panel_title.get_global_rect()), "4 人分屏瞄准面板标题可见")
 	if hud0._aim_preview:
 		_check(vp_rect.encloses(hud0._aim_preview.get_global_rect()), "4 人分屏弹道预览位于视口内")
+	# 4 人分屏下积木面板行数最多（6 块积木 + 空位 + 6 行动作区），整块面板必须仍在视口内
+	p0.research["drone_programmable"] = "done"
+	p0._refresh_research_states()
+	p0.drone_program = {"name": "满", "repeat": 1, "blocks": [
+		{"type": "goto", "target": "enemy_base"},
+		{"type": "wait", "seconds": 1.0},
+		{"type": "drop_bomb", "when": "in_range"},
+		{"type": "return_home"},
+		{"type": "goto", "target": "enemy_lab"},
+		{"type": "wait", "seconds": 2.0}]}
+	game.open_program_panel(0)
+	await process_frame
+	await process_frame
+	await process_frame
+	var prog_vp: Vector2 = hud0.get_viewport_rect().size
+	var prog_rect: Rect2 = hud0._panel.get_rect()
+	_check(prog_rect.position.y >= -0.5 and prog_rect.end.y <= prog_vp.y + 0.5 and prog_rect.position.x >= -0.5 and prog_rect.end.x <= prog_vp.x + 0.5, "4 人分屏积木面板（满 16 行）不超出视口")
+	hud0.close_panel()
 	root.remove_child(game)
 	game.queue_free()
 	await process_frame
@@ -1216,6 +1235,194 @@ func _test_drone_programming() -> void:
 	game.queue_free()
 	await process_frame
 	Session.reset()
+
+
+## 积木编辑器交互：块重排 / 选中块操作 / 选中块参数提示。
+func _test_drone_program_editing() -> void:
+	print("-- drone block editor --")
+	# ---------- 纯数据层：move_block / insert_block / remove_block ----------
+	var prog := DroneProgram.from_dict({
+		"name": "重排", "repeat": 1,
+		"blocks": [
+			{"type": "goto", "target": "enemy_base"},
+			{"type": "wait", "seconds": 1.0},
+			{"type": "drop_bomb", "when": "in_range"},
+		],
+	})
+	var order_before := prog.summary()
+	_check(prog.move_block(1, 0), "move_block 上移成功")
+	_check(String(prog.blocks[0]["type"]) == "wait" and String(prog.blocks[1]["type"]) == "goto", "上移后前两块互换")
+	_check(prog.move_block(0, 1), "move_block 下移成功")
+	_check(prog.summary() == order_before, "下移后顺序还原")
+	_check(prog.move_block(0, 0) == false, "from == to 的重排返回 false")
+	_check(prog.move_block(-1, 0) == false and prog.move_block(0, 3) == false and prog.move_block(3, 0) == false, "越界重排返回 false")
+	_check(prog.blocks.size() == 3 and prog.summary() == order_before, "失败的重排不改动积木列表")
+
+	var ins := DroneProgram.from_dict({
+		"name": "插入", "repeat": 1,
+		"blocks": [
+			{"type": "goto", "target": "enemy_base"},
+			{"type": "wait", "seconds": 1.0},
+			{"type": "drop_bomb", "when": "in_range"},
+		],
+	})
+	_check(ins.insert_block(0, {"type": "return_home"}), "可在开头插入积木")
+	_check(ins.blocks.size() == 4 and String(ins.blocks[0]["type"]) == "return_home", "开头插入位置正确")
+	_check(ins.insert_block(2, {"type": "wait", "seconds": 2.0}), "可在中间插入积木")
+	_check(String(ins.blocks[2]["type"]) == "wait" and is_equal_approx(float(ins.blocks[2]["seconds"]), 2.0), "中间插入位置正确")
+	_check(ins.insert_block(ins.blocks.size(), {"type": "return_home"}), "可在末尾插入积木")
+	_check(ins.blocks.size() == GameConst.DRONE_PROGRAM_MAX_BLOCKS and String(ins.blocks.back()["type"]) == "return_home", "末尾插入位置正确")
+	_check(ins.insert_block(0, {"type": "return_home"}) == false, "满 %d 块后插入返回 false" % GameConst.DRONE_PROGRAM_MAX_BLOCKS)
+	_check(ins.insert_block(-1, {"type": "return_home"}) == false, "负位置插入返回 false")
+	_check(ins.insert_block(0, {"type": ""}) == false, "缺少 type 的积木被拒绝")
+	var clone_src := {"type": "goto", "target": "enemy_lab"}
+	var clone_prog := DroneProgram.from_dict({"name": "克隆", "repeat": 1, "blocks": []})
+	clone_prog.insert_block(0, clone_src)
+	clone_src["target"] = "enemy_base"
+	_check(String(clone_prog.blocks[0]["target"]) == "enemy_lab", "插入的积木是深拷贝")
+
+	var rem := DroneProgram.from_dict({
+		"name": "删除", "repeat": 1,
+		"blocks": [
+			{"type": "goto", "target": "enemy_base"},
+			{"type": "wait", "seconds": 1.0},
+			{"type": "drop_bomb", "when": "in_range"},
+		],
+	})
+	_check(rem.remove_block(1), "可删除中间积木")
+	_check(rem.blocks.size() == 2 and String(rem.blocks[0]["type"]) == "goto" and String(rem.blocks[1]["type"]) == "drop_bomb", "删除中间块后剩余顺序正确")
+	_check(rem.remove_block(2) == false and rem.remove_block(-1) == false, "越界删除返回 false")
+	_check(rem.blocks.size() == 2, "越界删除不改动积木列表")
+
+	# ---------- 面板行结构 / 选中块 / 动作行 ----------
+	Session.setup_debug(2)
+	var game = load("res://scenes/game.tscn").instantiate()
+	root.add_child(game)
+	await process_frame
+	await process_frame
+	var p0: PlayerState = game.players[0]
+	p0.research["drone_programmable"] = "done"
+	p0._refresh_research_states()
+	var hud: PlayerHUD = game.rigs[0].hud
+	p0.drone_program = {
+		"name": "编辑", "repeat": 1,
+		"blocks": [
+			{"type": "goto", "target": "enemy_base"},
+			{"type": "wait", "seconds": 1.0},
+			{"type": "drop_bomb", "when": "in_range"},
+		],
+	}
+	game.open_program_panel(0)
+	_check(hud.current_panel() == PlayerHUD.PANEL_PROGRAM, "积木面板可打开")
+	var shown: int = mini(p0.drone_program["blocks"].size() + 1, GameConst.DRONE_PROGRAM_MAX_BLOCKS)
+	_check(hud._row_count(PlayerHUD.PANEL_PROGRAM) == 4 + shown + 6, "积木面板行数 = 4 行积木库 + 积木区 + 6 行动作区")
+
+	_select_program_row(game, 4 + 1)
+	_check(hud.selected_program_block() == 1, "光标停在第 2 块时选中块索引为 1")
+	_check(hud._panel_footer.text.find("选中：第 2 块") >= 0, "footer 显示选中块序号与积木文本")
+
+	# 上移 / 下移动作行（行号随程序块数变化，用 helper 现算）
+	_select_program_row(game, 4 + _program_shown(p0) + 1)
+	_check(hud.selected_program_block() == 1, "动作行确认前仍选中第 2 块")
+	game._program_confirm(0, 4 + _program_shown(p0) + 1)
+	var moved := _program_types(p0)
+	_check(moved.size() == 3 and moved[0] == "wait" and moved[1] == "goto" and moved[2] == "drop_bomb", "上移动作行让前两块互换")
+	game._program_confirm(0, 4 + _program_shown(p0) + 2)
+	var restored := _program_types(p0)
+	_check(restored.size() == 3 and restored[0] == "goto" and restored[1] == "wait" and restored[2] == "drop_bomb", "下移动作行把顺序还原")
+
+	# 复制插入
+	_select_program_row(game, 4 + 0)
+	game._program_confirm(0, 4 + _program_shown(p0) + 3)
+	var copied := _program_types(p0)
+	_check(copied.size() == 4, "复制选中块后块数 +1")
+	_check(copied[0] == copied[1], "复制出的积木与原积木类型相同")
+
+	# 删除选中块（中间块）
+	_select_program_row(game, 4 + 1)
+	var before_delete := _program_types(p0)
+	game._program_confirm(0, 4 + _program_shown(p0) + 4)
+	var after_delete := _program_types(p0)
+	_check(after_delete.size() == before_delete.size() - 1, "删除选中块后块数 -1")
+	_check(after_delete[0] == before_delete[0] and after_delete[1] == before_delete[2], "删除中间块后剩余顺序正确")
+
+	# 行数变化后光标仍钉在同一动作上：连按两次删除应删掉两块，而不是漂移到「清空程序」
+	p0.drone_program = {
+		"name": "连删", "repeat": 1,
+		"blocks": [
+			{"type": "goto", "target": "enemy_base"},
+			{"type": "wait", "seconds": 1.0},
+			{"type": "drop_bomb", "when": "in_range"},
+			{"type": "return_home"},
+		],
+	}
+	_select_program_row(game, 4 + 1)
+	var delete_row: int = 4 + _program_shown(p0) + 4
+	game._program_confirm(0, delete_row)
+	_check(hud.selected_row() == 4 + _program_shown(p0) + 4, "删除后光标仍停在删除选中块行")
+	_check(hud._row_text(PlayerHUD.PANEL_PROGRAM, hud.selected_row()).find("删除选中块") >= 0, "删除后动作行文案未漂移")
+	game._program_confirm(0, hud.selected_row())
+	_check(_program_types(p0).size() == 2, "连按两次删除选中块可连续删掉两块")
+
+	# 清空后光标仍停在「清空程序」行
+	var clear_row: int = 4 + _program_shown(p0) + 5
+	game._program_confirm(0, clear_row)
+	_check(hud.selected_row() == 4 + _program_shown(p0) + 5, "清空后光标仍停在清空程序行")
+	_check(_program_types(p0).is_empty(), "清空程序后积木列表为空")
+
+	# 左右键重排：光标跟随同一块连续上移两次
+	p0.drone_program = {
+		"name": "重排", "repeat": 1,
+		"blocks": [
+			{"type": "goto", "target": "enemy_base"},
+			{"type": "wait", "seconds": 1.0},
+			{"type": "drop_bomb", "when": "in_range"},
+		],
+	}
+	_select_program_row(game, 4 + 2)
+	_check(game.program_move_selected(0, -1), "program_move_selected 上移成功")
+	_check(game.program_move_selected(0, -1), "选中块跟随后可再次上移")
+	var twice := _program_types(p0)
+	_check(twice.size() == 3 and twice[0] == "drop_bomb" and twice[1] == "goto" and twice[2] == "wait", "连续两次上移同一块后顺序正确")
+
+	# 空程序时动作行必须安全
+	p0.drone_program = {"name": "空", "repeat": 1, "blocks": []}
+	hud.open_panel(PlayerHUD.PANEL_PROGRAM)
+	hud.nav(4 + _program_shown(p0) + 1)
+	hud._refresh_panel()
+	_check(hud.selected_program_block() == -1, "空程序时没有选中块")
+	game._program_confirm(0, 4 + _program_shown(p0) + 1)
+	game._program_confirm(0, 4 + _program_shown(p0) + 2)
+	game._program_confirm(0, 4 + _program_shown(p0) + 3)
+	game._program_confirm(0, 4 + _program_shown(p0) + 4)
+	_check(_program_types(p0).is_empty(), "空程序时动作行不改动程序、不崩溃")
+	_check(game.program_move_selected(0, -1) == false, "空程序时左右键重排返回 false")
+	hud.close_panel()
+	await process_frame
+	root.remove_child(game)
+	game.queue_free()
+	await process_frame
+	Session.reset()
+
+
+## 打开积木面板并把光标移到指定行（每次从第 0 行重新导航，保证行号可预测）。
+func _select_program_row(game, row: int) -> void:
+	var hud: PlayerHUD = game.rigs[0].hud
+	hud.open_panel(PlayerHUD.PANEL_PROGRAM)
+	hud.nav(row)
+	hud._refresh_panel()
+
+
+func _program_types(st: PlayerState) -> Array:
+	var out: Array = []
+	for b in DroneProgram.from_dict(st.drone_program).blocks:
+		out.append(String((b as Dictionary).get("type", "")))
+	return out
+
+
+## 当前程序在积木面板里占用的积木行数（含一行空位提示）。
+func _program_shown(st: PlayerState) -> int:
+	return mini(DroneProgram.from_dict(st.drone_program).blocks.size() + 1, GameConst.DRONE_PROGRAM_MAX_BLOCKS)
 
 
 ## 六阶段回归：真实手柄事件从结算画面返回主菜单（覆盖崩溃修复路径）。

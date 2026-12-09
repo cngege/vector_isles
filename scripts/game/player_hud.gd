@@ -17,7 +17,10 @@ var _panel: PanelContainer = null
 var _panel_vbox: VBoxContainer = null
 var _panel_mode := ""
 var _panel_rows: Array = []
+var _panel_sep := -1
 var _selected := 0
+## 积木面板当前选中的积木（0-based；空程序时无意义）
+var _program_block := 0
 var _panel_title: Label = null
 var _panel_footer: Label = null
 var _aim_preview: Control = null
@@ -269,6 +272,7 @@ func _apply_compact() -> void:
 		_panel_title.add_theme_font_size_override("font_size", 17 if compact else 22)
 	if _panel_footer:
 		_panel_footer.add_theme_font_size_override("font_size", 10 if compact else 12)
+	_update_panel_spacing()
 	_update_top_visibility()
 
 
@@ -474,6 +478,16 @@ func close_panel() -> void:
 	_update_top_visibility()
 
 
+## 积木面板行数更多，紧凑视口里收窄行距，避免面板内容超出 4 人分屏视口。
+func _update_panel_spacing() -> void:
+	if _panel_vbox == null:
+		return
+	var sep := 2 if (_compact and _panel_mode == PANEL_PROGRAM) else 6
+	if sep != _panel_sep:
+		_panel_sep = sep
+		_panel_vbox.add_theme_constant_override("separation", sep)
+
+
 ## 4 人分屏等紧凑视口里，瞄准面板会盖住顶部 HUD，打开瞄准时暂时隐藏顶栏。
 func _update_top_visibility() -> void:
 	if _top_panel:
@@ -546,7 +560,7 @@ func _row_count(mode: String) -> int:
 		PANEL_AIM:
 			return 4
 		PANEL_PROGRAM:
-			return 4 + mini(program_blocks().size() + 1, GameConst.DRONE_PROGRAM_MAX_BLOCKS) + 3
+			return 4 + mini(program_blocks().size() + 1, GameConst.DRONE_PROGRAM_MAX_BLOCKS) + 6
 		_:
 			return 11
 
@@ -554,6 +568,7 @@ func _row_count(mode: String) -> int:
 func _refresh_panel() -> void:
 	if _panel_title == null:
 		return
+	_update_panel_spacing()
 	match _panel_mode:
 		PANEL_RESEARCH:
 			_panel_title.text = "研究所 · 研究树"
@@ -563,6 +578,11 @@ func _refresh_panel() -> void:
 			_panel_title.text = "弩炮瞄准"
 		PANEL_PROGRAM:
 			_panel_title.text = "无人机积木程序"
+			var have: int = program_blocks().size()
+			if _selected >= 4 and _selected < 4 + have:
+				_program_block = _selected - 4
+			_program_block = clampi(_program_block, 0, maxi(have - 1, 0))
+			_selected = clampi(_selected, 0, maxi(_row_count(_panel_mode) - 1, 0))
 		_:
 			_panel_title.text = "我的物资"
 	var selectable := _panel_mode == PANEL_RESEARCH or _panel_mode == PANEL_OPS or _panel_mode == PANEL_PROGRAM
@@ -582,7 +602,7 @@ func _refresh_panel() -> void:
 		elif _panel_mode == PANEL_AIM:
 			_panel_footer.text = ("↑↓ 仰角 · ←→ 方位 · 回车 发射 · Backspace 取消" if kb else "↑↓ 仰角 · ←→ 方位 · A 发射 · B 取消")
 		elif _panel_mode == PANEL_PROGRAM:
-			_panel_footer.text = ("上下选择 · 回车 添加/修改 · Backspace 关闭" if kb else "十字键选择 · A 添加/修改 · B 关闭")
+			_panel_footer.text = ("↑↓ 选择 · 回车 添加/改参数 · ←→ 重排选中块 · Backspace 关闭" if kb else "十字键 选择 · A 添加/改参数 · ←→ 重排选中块 · B 关闭") + _program_selected_line()
 		else:
 			_panel_footer.text = ("按 Tab 关闭" if kb else "按 BACK 关闭")
 	if _aim_preview != null and is_instance_valid(_aim_preview):
@@ -735,6 +755,36 @@ func program_blocks() -> Array:
 	return program_object().blocks
 
 
+## 当前选中的积木序号（0-based）；程序为空返回 -1。
+func selected_program_block() -> int:
+	var block_count: int = program_blocks().size()
+	if block_count <= 0:
+		return -1
+	return clampi(_program_block, 0, block_count - 1)
+
+
+## 选中某一块积木；若光标正停在积木行上，让光标跟随到该块（重排后可继续操作同一块）。
+func select_program_block(block_index: int) -> void:
+	var block_count: int = program_blocks().size()
+	_program_block = clampi(block_index, 0, maxi(block_count - 1, 0))
+	if _selected >= 4 and _selected < 4 + block_count:
+		_selected = 4 + _program_block
+
+
+## 把面板光标移到指定行（越界 clamp）。动作区执行后用它保持光标停在同一操作上。
+func set_panel_row(row: int) -> void:
+	_selected = clampi(row, 0, maxi(_row_count(_panel_mode) - 1, 0))
+
+
+## footer 末尾的「选中块」提示行。
+func _program_selected_line() -> String:
+	var prog := program_object()
+	var at := selected_program_block()
+	if at < 0:
+		return "\n选中：无积木"
+	return "\n选中：第 %d 块 %s" % [at + 1, prog.block_text(prog.blocks[at])]
+
+
 func _program_row_text(i: int) -> String:
 	var prog := program_object()
 	var shown := mini(prog.blocks.size() + 1, GameConst.DRONE_PROGRAM_MAX_BLOCKS)
@@ -746,11 +796,19 @@ func _program_row_text(i: int) -> String:
 		if idx < prog.blocks.size():
 			return "   %d. %s" % [idx + 1, prog.block_text(prog.blocks[idx])]
 		return "   ＋ 空位（从上方积木库添加）"
+	var at := selected_program_block()
+	var tag := "（无积木）" if at < 0 else "（第 %d 块）" % (at + 1)
 	match i - (4 + shown):
 		0:
 			return "循环次数：%d 次" % prog.repeat
 		1:
-			return "删除最后一块积木"
+			return "上移选中块%s" % tag
+		2:
+			return "下移选中块%s" % tag
+		3:
+			return "复制选中块（插入其后）%s" % tag
+		4:
+			return "删除选中块%s" % tag
 		_:
 			return "清空程序"
 

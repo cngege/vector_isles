@@ -765,41 +765,106 @@ func open_program_panel(index: int) -> void:
 		rigs[index].hud.flash_hint("需先研究「无人机编程飞控」")
 		return
 	rigs[index].hud.open_panel(PlayerHUD.PANEL_PROGRAM)
-	rigs[index].hud.flash_hint("积木编程：上下选择 · 回车/A 添加/修改 · B 关闭")
+	rigs[index].hud.flash_hint("积木编程：上下选择 · 回车 添加/改参数 · 左右 重排 · B 关闭")
 
 
-## 积木面板确认：前 4 行是积木库，其后是程序块，最后 3 行是循环/删除/清空。
+## 积木面板确认：前 4 行是积木库，其后是程序块，最后 6 行是动作区（循环/上移/下移/复制/删除/清空）。
 func _program_confirm(index: int, row: int) -> void:
 	var st: PlayerState = players[index]
+	var hud: PlayerHUD = rigs[index].hud
 	var prog := DroneProgram.from_dict(st.drone_program)
 	var shown := mini(prog.blocks.size() + 1, GameConst.DRONE_PROGRAM_MAX_BLOCKS)
+	var extra := -1
 	if row < 4:
 		if prog.blocks.size() >= GameConst.DRONE_PROGRAM_MAX_BLOCKS:
-			rigs[index].hud.flash_hint("最多 %d 块积木" % GameConst.DRONE_PROGRAM_MAX_BLOCKS)
+			hud.flash_hint("最多 %d 块积木" % GameConst.DRONE_PROGRAM_MAX_BLOCKS)
 			return
 		prog.blocks.append(_palette_block(row))
-		rigs[index].hud.flash_hint("已添加积木：%s" % prog.block_text(prog.blocks.back()))
+		hud.flash_hint("已添加积木：%s" % prog.block_text(prog.blocks.back()))
 	elif row < 4 + shown:
 		var idx := row - 4
 		if idx < prog.blocks.size():
 			_cycle_block_param(prog.blocks[idx])
 	else:
-		var extra := row - (4 + shown)
+		extra = row - (4 + shown)
+		var at := hud.selected_program_block()
+		# 动作区除「循环次数 / 清空」外都需要选中一块积木；空程序时只提示、不改动存档。
+		if at < 0 and extra >= 1 and extra <= 4:
+			hud.flash_hint("程序里还没有积木")
+			return
 		match extra:
 			0:
 				prog.repeat = (prog.repeat % GameConst.DRONE_PROGRAM_MAX_REPEAT) + 1
-				rigs[index].hud.flash_hint("循环次数：%d" % prog.repeat)
+				hud.flash_hint("循环次数：%d" % prog.repeat)
 			1:
-				if not prog.blocks.is_empty():
-					prog.blocks.pop_back()
-					rigs[index].hud.flash_hint("已删除最后一块积木")
+				if prog.move_block(at, at - 1):
+					hud.flash_hint("已上移第 %d 块积木" % (at + 1))
+					hud.select_program_block(at - 1)
+				else:
+					hud.flash_hint("已经是最上面一块")
+					return
 			2:
+				if prog.move_block(at, at + 1):
+					hud.flash_hint("已下移第 %d 块积木" % (at + 1))
+					hud.select_program_block(at + 1)
+				else:
+					hud.flash_hint("已经是最下面一块")
+					return
+			3:
+				if prog.insert_block(at + 1, prog.blocks[at].duplicate(true)):
+					hud.flash_hint("已复制第 %d 块积木" % (at + 1))
+					hud.select_program_block(at + 1)
+				else:
+					hud.flash_hint("最多 %d 块积木" % GameConst.DRONE_PROGRAM_MAX_BLOCKS)
+					return
+			4:
+				if prog.remove_block(at):
+					hud.flash_hint("已删除第 %d 块积木" % (at + 1))
+					hud.select_program_block(mini(at, prog.blocks.size() - 1))
+				else:
+					return
+			5:
 				prog.blocks.clear()
 				prog.repeat = 1
-				rigs[index].hud.flash_hint("已清空程序")
+				hud.flash_hint("已清空程序")
+			_:
+				# 行数已被别的路径改动（理论上不会出现）：不猜意图，直接不动。
+				return
 	st.drone_program = prog.to_dict()
 	DroneProgram.save_for_player(index, prog)
 	st.emit_changed()
+	# 块数变化会让动作区整体上下移动；把光标重新钉回刚操作的同一行，避免误触「清空程序」。
+	if extra >= 0:
+		var shown_after := mini(prog.blocks.size() + 1, GameConst.DRONE_PROGRAM_MAX_BLOCKS)
+		hud.set_panel_row(4 + shown_after + extra)
+
+
+## 积木面板左右键：把当前选中块上移（dir=-1）/下移（dir=+1）。成功返回 true。
+func program_move_selected(index: int, dir: int) -> bool:
+	if finished:
+		return false
+	if index < 0 or index >= players.size() or index >= rigs.size():
+		return false
+	var st: PlayerState = players[index]
+	if st == null or not st.alive:
+		return false
+	var hud: PlayerHUD = rigs[index].hud
+	if hud.current_panel() != PlayerHUD.PANEL_PROGRAM:
+		return false
+	var at := hud.selected_program_block()
+	if at < 0:
+		hud.flash_hint("先选中一块积木")
+		return false
+	var prog := DroneProgram.from_dict(st.drone_program)
+	if not prog.move_block(at, at + dir):
+		hud.flash_hint("已经是最上面一块" if dir < 0 else "已经是最下面一块")
+		return false
+	st.drone_program = prog.to_dict()
+	DroneProgram.save_for_player(index, prog)
+	st.emit_changed()
+	hud.select_program_block(at + dir)
+	hud.flash_hint("已%s第 %d 块积木" % ["上移" if dir < 0 else "下移", at + 1])
+	return true
 
 
 func _palette_block(row: int) -> Dictionary:
