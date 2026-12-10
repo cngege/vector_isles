@@ -1,4 +1,4 @@
-[gd_scene load_steps=10 format=3]
+[gd_scene load_steps=11 format=3]
 
 [ext_resource type="Script" path="res://scripts/ui/main_menu.gd" id="1_menu"]
 [ext_resource type="Script" path="res://scripts/ui/ui_backdrop.gd" id="2_backdrop"]
@@ -7,6 +7,7 @@
 [ext_resource type="ShaderMaterial" path="res://assets/env/sea_material.tres" id="5_seamat"]
 [ext_resource type="ArrayMesh" path="res://assets/env/deco_island_mesh.tres" id="6_isle"]
 [ext_resource type="StandardMaterial3D" path="res://assets/env/deco_island_material.tres" id="7_islemat"]
+[ext_resource type="Texture2D" path="res://assets/branding/logo.svg" id="8_logo"]
 
 [sub_resource type="StyleBoxFlat" id="CardStyle"]
 content_margin_left = 30.0
@@ -181,12 +182,20 @@ anchor_left = 0.0
 anchor_top = 0.5
 anchor_right = 1.0
 anchor_bottom = 0.5
-offset_top = -180.0
-offset_bottom = 180.0
+offset_top = -252.0
+offset_bottom = 252.0
 grow_horizontal = 2
 grow_vertical = 2
 alignment = 1
-theme_override_constants/separation = 8
+theme_override_constants/separation = 6
+
+[node name="LogoImage" type="TextureRect" parent="UI/Root/RightLogo/LogoVBox"]
+custom_minimum_size = Vector2(190, 190)
+size_flags_horizontal = 4
+texture = ExtResource("8_logo")
+expand_mode = 1
+stretch_mode = 5
+mouse_filter = 2
 
 [node name="BigLogo" type="Label" parent="UI/Root/RightLogo/LogoVBox"]
 text = "矢量群岛"

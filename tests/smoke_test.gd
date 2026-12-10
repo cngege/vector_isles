@@ -907,6 +907,10 @@ func _test_main_menu_settings() -> void:
 	scene._input_ready_at = 0  # 测试直接调用输入处理，跳过返回主菜单的输入缓冲
 	_check(scene.get_node_or_null("UI/Root/LeftPanel") != null, "主菜单采用左侧选项布局")
 	_check(scene.get_node_or_null("UI/Root/RightLogo") != null, "主菜单右侧 Logo 区域存在")
+	var logo_image: TextureRect = scene.get_node_or_null("UI/Root/RightLogo/LogoVBox/LogoImage") as TextureRect
+	_check(logo_image != null and logo_image.texture != null, "主菜单右翼显示剪纸风 Logo 徽标")
+	_check(FileAccess.file_exists("res://assets/branding/logo.svg"), "Logo 资源文件存在")
+	_check(String(ProjectSettings.get_setting("application/config/icon", "")) == "res://assets/branding/logo.svg", "项目窗口图标使用 Logo")
 	_check(scene.get_node_or_null("UI/Root/Backdrop") != null, "主菜单使用卡通星光背景")
 	var credits_label: Label = scene.get_node_or_null("UI/Root/Credits")
 	_check(credits_label != null and credits_label.text.find("鸣谢") >= 0, "主菜单包含鸣谢名单")

@@ -7,7 +7,7 @@
 > 4. [docs/MCP.md](docs/MCP.md)（Godot MCP 连接方法）
 > 5. [docs/DESIGN.md](docs/DESIGN.md)（设计决策与边界）
 >
-> 当前进度：一到八阶段 + HUD 精简已完成；测试 **366 项断言 PASS / 0 FAIL**；Git 最新提交见 `git log -1`。
+> 当前进度：一到八阶段 + HUD 精简已完成；测试 **369 项断言 PASS / 0 FAIL**；Git 最新提交见 `git log -1`。
 
 ---
 
@@ -38,7 +38,7 @@ $proj  = 'D:\GodotEngineGame\vector_isles'
 # 导入（新增 class_name / 字体 / 截图后必须执行）
 & $godot --headless --path $proj --import
 
-# 确定性测试（提交前必须跑；期望 366 PASS / 0 FAIL、stderr 无错误）
+# 确定性测试（提交前必须跑；期望 369 PASS / 0 FAIL、stderr 无错误）
 & $godot --headless --path $proj --script 'res://tests/smoke_test.gd'
 
 # 导出 Windows
@@ -78,7 +78,7 @@ Start-Process "$proj\exe\vector-isles.exe" -ArgumentList '--headless','--quit-af
 7. **无物理依赖**：项目用直接位置更新/导航网格，不要恢复 Jolt/物理体来实现移动。
 8. **手柄**：所有面键逻辑走 `GamepadMap`（Switch Pro 自动交换 AB/XY）；菜单/面板要保留键鼠与手柄两套可达路径。
 9. **UI 风格**：沿用 `assets/theme/ui_theme.tres` + `UIStyle/UIBackdrop` 的薄荷绿+深紫卡通风格；字体/参考素材鸣谢见 `docs/CREDITS.md`，不要移除鸣谢。
-10. **文档同步**：功能变更更新 README 阶段表/数值、DESIGN 对应章节、测试数量（366→新数字）。
+10. **文档同步**：功能变更更新 README 阶段表/数值、DESIGN 对应章节、测试数量（369→新数字）。
 11. **提交卫生**：不要提交 `.godot/`、`exe/`、`*.pck`、`.dsh/`、`.acl-recovery/`、临时 `~*.dll`；已有历史入库的 `.converge/` 不要继续扩展或新增；提交前 `git status --short` 应为空（除已忽略文件）。
 12. **完成标准**：测试通过 + 构建可启动 + README/DESIGN/测试数同步 + 截图（若 UI）+ Git 提交；报告里写清实际运行命令与结果，不要声称未执行的验证。
 
@@ -97,7 +97,7 @@ Start-Process "$proj\exe\vector-isles.exe" -ArgumentList '--headless','--quit-af
 ## 6. 当前进度
 
 - 一到八阶段完成：随机岛/采集/研究/弩炮瞄准与装填/无人机三种飞控/苍穹/分屏/结算/UI 重制/积木编程框架/建筑防重叠/无限资源/发电厂/弩炮随机校准。
-- 最近一轮：**层叠剪纸视觉重制**——海洋改为扇贝纸浪 shader，岛屿改为多层剪纸岛，全部建筑纸雕化（每座 1 个合并纸片网格 + PaperShadow 投影），详见 `docs/DESIGN.md` 第 32 节。
+- 最近一轮：**层叠剪纸视觉重制**——海洋改为扇贝纸浪 shader，岛屿改为多层剪纸岛，全部建筑纸雕化（每座 1 个合并纸片网格 + PaperShadow 投影），详见 `docs/DESIGN.md` 第 32 节；并新增手写 SVG 剪纸风 Logo（主菜单右翼徽标 + 窗口图标，见第 34 节）。
 - 已知限制：积木编程为框架版（6 块、无嵌套条件/变量/分享码；编辑器已支持块重排与选中块操作）；无音效/联机/AI；林场/矿场无限资源；发电厂不会被摧毁；弩炮命中偏移需试射校准。
 - 推荐下一步：程序命名/多套保存与预设模板、条件积木、遥测条、多弹挂架、平衡与 4 人试玩；见 `docs/DRONE_PROGRAMMING.md` 与 `docs/IMPROVEMENTS-phase4.md`。
 
@@ -106,7 +106,7 @@ Start-Process "$proj\exe\vector-isles.exe" -ArgumentList '--headless','--quit-af
 ## 7. 接手检查清单
 
 - [ ] 读 README / DEVELOPMENT / DESIGN / MCP
-- [ ] 跑一次 headless 测试，确认 366 PASS
+- [ ] 跑一次 headless 测试，确认 369 PASS
 - [ ] 打开编辑器，确认 Ziva MCP 在线（若需要场景/截图工具）
 - [ ] `git status` 干净，确认最新提交
 - [ ] 新增功能先加/改测试，再改代码
