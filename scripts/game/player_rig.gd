@@ -89,6 +89,7 @@ func _process(delta: float) -> void:
 			game.detonate_remote_drone(state.index)
 			return
 		drone.steer(input.steer_vector())
+		drone.set_boost(input.boost_held())
 		_set_cursor_visible(false)
 		return
 	_pan(delta)

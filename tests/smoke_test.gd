@@ -41,6 +41,7 @@ func _run() -> void:
 	await _test_phase5_gathering()
 	await _test_power_plant_and_production()
 	await _test_drone_programming()
+	await _test_remote_boost()
 	await _test_drone_program_editing()
 	await _test_game_over_gamepad_return()
 	if failures == 0:
@@ -1520,6 +1521,86 @@ func _program_types(st: PlayerState) -> Array:
 ## 当前程序在积木面板里占用的积木行数（含一行空位提示）。
 func _program_shown(st: PlayerState) -> int:
 	return mini(DroneProgram.from_dict(st.drone_program).blocks.size() + 1, GameConst.DRONE_PROGRAM_MAX_BLOCKS)
+
+
+## 远控无人机加速：长按 Shift / RT（ZR）速度提高 1/3；自动飞控不受影响。
+func _test_remote_boost() -> void:
+	print("-- remote drone boost --")
+	Session.setup_debug(2)
+	var game = load("res://scenes/game.tscn").instantiate()
+	root.add_child(game)
+	await process_frame
+	await process_frame
+	var p0: PlayerState = game.players[0]
+	_check(is_equal_approx(GameConst.DRONE_BOOST_MULT, 4.0 / 3.0), "手动加速为 4/3 倍（快 1/3）")
+	# 手动构造远控无人机（远离岛屿，避免接触判定）
+	var far := Vector3(-3000, GameConst.DRONE_ALTITUDE, -3000)
+	var remote := Drone.new()
+	root.add_child(remote)
+	remote.setup(game, p0, "remote", false, false, -1, far, far + Vector3(100, 0, 0))
+	remote.steer(Vector2.ZERO)
+	var start_pos := remote.global_position
+	remote.step(1.0)
+	var base_dist: float = Vector2(remote.global_position.x - start_pos.x, remote.global_position.z - start_pos.z).length()
+	_check(absf(base_dist - GameConst.DRONE_SPEED) < 0.01, "远控基础速度 = DRONE_SPEED（%.1f/秒）" % base_dist)
+	remote.set_boost(true)
+	start_pos = remote.global_position
+	remote.step(1.0)
+	var boost_dist: float = Vector2(remote.global_position.x - start_pos.x, remote.global_position.z - start_pos.z).length()
+	_check(absf(boost_dist - GameConst.DRONE_SPEED * GameConst.DRONE_BOOST_MULT) < 0.01, "按住加速 1 秒飞行 %.1f（×4/3）" % boost_dist)
+	_check(absf(boost_dist / base_dist - 4.0 / 3.0) < 0.01, "加速后速度正好快三分之一")
+	remote.take_down()
+	# 自动飞控即使被置 boost 也不加速
+	var auto_drone := Drone.new()
+	root.add_child(auto_drone)
+	auto_drone.setup(game, p0, "auto", false, false, 1, far, far + Vector3(100, 0, 0))
+	auto_drone.set_boost(true)
+	start_pos = auto_drone.global_position
+	auto_drone.step(1.0)
+	var auto_dist: float = Vector2(auto_drone.global_position.x - start_pos.x, auto_drone.global_position.z - start_pos.z).length()
+	_check(absf(auto_dist - GameConst.DRONE_SPEED) < 0.01, "自动飞控不受手动加速影响（%.1f/秒）" % auto_dist)
+	auto_drone.take_down()
+	# 输入映射：模拟键盘 Shift 长按 / 松开
+	var source := PlayerInputSource.new()
+	source.setup("keyboard", -1)
+	_check(not source.boost_held(), "默认不按加速键")
+	var shift_down := InputEventKey.new()
+	shift_down.keycode = KEY_SHIFT
+	shift_down.physical_keycode = KEY_SHIFT
+	shift_down.pressed = true
+	var shift_up := InputEventKey.new()
+	shift_up.keycode = KEY_SHIFT
+	shift_up.physical_keycode = KEY_SHIFT
+	shift_up.pressed = false
+	Input.parse_input_event(shift_down)
+	await _step_frames(2)
+	_check(source.boost_held(), "按住 Shift = 加速")
+	Input.parse_input_event(shift_up)
+	await _step_frames(2)
+	_check(not source.boost_held(), "松开 Shift = 停止加速")
+	# 端到端：PlayerRig 把加速键接到远控无人机上
+	for tech in ["power_plant", "drone_factory", "drone_remote"]:
+		p0.research[tech] = "done"
+	p0._refresh_research_states()
+	game.produce_drone(0)
+	_complete_drone_production(p0)
+	p0.drone_controller = "remote"
+	var flown: Drone = game.launch_drone(0, {"controller": "remote"})
+	_check(flown != null, "发射远控无人机用于加速接线测试")
+	if flown != null:
+		flown.global_position = Vector3(-3000, GameConst.DRONE_ALTITUDE, -3000)
+		Input.parse_input_event(shift_down)
+		await _step_frames(4)
+		_check(flown.boost, "按住 Shift 时远控无人机进入加速")
+		Input.parse_input_event(shift_up)
+		await _step_frames(4)
+		_check(not flown.boost, "松开 Shift 后远控无人机恢复常速")
+		flown.take_down()
+	await process_frame
+	root.remove_child(game)
+	game.queue_free()
+	await process_frame
+	Session.reset()
 
 
 ## 六阶段回归：真实手柄事件从结算画面返回主菜单（覆盖崩溃修复路径）。

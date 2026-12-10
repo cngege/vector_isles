@@ -155,6 +155,8 @@ const DRONE_BODY_COST := {"wood": 30, "iron": 20, "copper": 10}
 const DRONE_BOMB_COST := {"iron": 15, "copper": 10}
 const DRONE_SPEED := 20.0
 const DRONE_TURN_RATE := 2.4
+## 手动远控加速：长按加速键（键鼠 Shift / 手柄 RT-ZR）时飞行速度提高 1/3（×4/3）。
+const DRONE_BOOST_MULT := 4.0 / 3.0
 const DRONE_BOMB_DAMAGE := 120
 const DRONE_CONTACT_DIST := 9.0
 const DRONE_ALTITUDE := 10.0

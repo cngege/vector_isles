@@ -120,6 +120,14 @@ func nav_horizontal() -> int:
 	return result
 
 
+## 手动远控加速键：键盘 Shift（左右均可）/ 手柄右扳机（RT / Switch Pro 的 ZR）按住即加速。
+## 只有远控飞控会读取它（自动/编程飞控飞行速度不变）。
+func boost_held() -> bool:
+	if kind == "keyboard":
+		return Input.is_key_pressed(KEY_SHIFT)
+	return Input.get_joy_axis(joy_device, JOY_AXIS_TRIGGER_RIGHT) > 0.4
+
+
 func just(action: String) -> bool:
 	var down := _action_down(action)
 	var prev := bool(_prev.get(action, false))

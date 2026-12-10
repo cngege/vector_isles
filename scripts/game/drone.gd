@@ -27,6 +27,8 @@ var has_program_target := false
 var _steer := Vector2.ZERO
 var _spin := 0.0
 var _rotor: Node3D = null
+## 手动远控加速（长按加速键）：只影响 remote 模式的前进速度，×4/3。
+var boost := false
 
 
 func setup(p_game: Node, p_state: PlayerState, p_controller: String, p_has_bomb: bool, p_lost: bool, p_target_index: int, p_from: Vector3, p_target_point: Vector3) -> void:
@@ -86,6 +88,11 @@ func steer(dir: Vector2) -> void:
 	_steer = dir
 
 
+## 手动加速开关：由 PlayerRig 在 remote 模式下每帧根据加速键刷新。
+func set_boost(value: bool) -> void:
+	boost = value
+
+
 func _process(delta: float) -> void:
 	step(delta)
 
@@ -95,7 +102,7 @@ func step(delta: float) -> void:
 		return
 	elapsed += delta
 	if _rotor:
-		_spin += delta * 30.0
+		_spin += delta * (36.0 if boost and mode == "remote" else 30.0)
 		_rotor.rotation.y = _spin
 	if mode == "remote":
 		_step_remote(delta)
@@ -158,7 +165,7 @@ func _step_remote(delta: float) -> void:
 			var step_angle := clampf(diff, -GameConst.DRONE_TURN_RATE * delta, GameConst.DRONE_TURN_RATE * delta)
 			cur_angle += step_angle
 			heading = Vector3(sin(cur_angle), 0.0, cos(cur_angle))
-	_move(delta)
+	_move(delta, GameConst.DRONE_BOOST_MULT if boost else 1.0)
 	if elapsed >= GameConst.DRONE_MAX_LIFETIME:
 		_finish()
 		return
@@ -185,8 +192,8 @@ func _step_auto(delta: float) -> void:
 		_finish()
 
 
-func _move(delta: float) -> void:
-	global_position += heading * speed * delta
+func _move(delta: float, speed_mult: float = 1.0) -> void:
+	global_position += heading * speed * speed_mult * delta
 	global_position.y = GameConst.DRONE_ALTITUDE + sin(elapsed * 2.5) * 0.4
 	rotation.y = atan2(heading.x, heading.z)
 

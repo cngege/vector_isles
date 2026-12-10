@@ -709,6 +709,8 @@ func key_name(action: String) -> String:
 			return "E" if kb else "Y"
 		"fire":
 			return "F" if kb else "X"
+		"boost":
+			return "Shift" if kb else ("ZR" if nintendo else "RT")
 		"menu":
 			return "Esc" if kb else ("+" if nintendo else "START")
 		"build":
@@ -974,7 +976,7 @@ func _update_radar(delta: float) -> void:
 	_radar_view.time += delta
 	_radar_view.set_cells(_radar_drone.scan_grid())
 	var kb := state.kind == "keyboard"
-	_radar_hint.text = ("方向键调整航向 · %s 手动引爆航弹" % key_name("detonate") if kb else "十字键/左摇杆 调整航向 · %s 手动引爆航弹" % key_name("detonate")) + " · 已飞行 %.0f 秒" % _radar_drone.elapsed
+	_radar_hint.text = ("方向键调整航向 · %s 手动引爆航弹" % key_name("detonate") if kb else "十字键/左摇杆 调整航向 · %s 手动引爆航弹" % key_name("detonate")) + " · 按住 %s 加速 1/3" % key_name("boost") + " · 已飞行 %.0f 秒" % _radar_drone.elapsed
 
 
 # ---------------------------------------------------------------- 顶部信息
@@ -1010,9 +1012,9 @@ func _hint_text() -> String:
 		text = "左摇杆 移动 · 十字键缩放 · 右摇杆圆形光标 · A 指派采集\nX 瞄准发射 · Y 换目标 · LB 研究所 · RB 作战\nBACK 物资 · START 菜单"
 	if state.drone != null and is_instance_valid(state.drone) and state.drone.mode == "remote":
 		if kb:
-			text += "\n遥控中：方向键 调整航向 · F 手动引爆航弹"
+			text += "\n遥控中：方向键 调整航向 · F 手动引爆航弹 · 按住 Shift 加速 1/3"
 		else:
-			text += "\n遥控中：十字键/左摇杆 调整航向 · X 手动引爆航弹"
+			text += "\n遥控中：十字键/左摇杆 调整航向 · X 手动引爆航弹 · 按住 %s 加速 1/3" % key_name("boost")
 	return text
 
 
