@@ -1,6 +1,6 @@
 # 矢量群岛：飞控战争（vector-isles）
 
-<img src="assets/branding/logo.svg" alt="矢量群岛 Logo" width="160" />
+<img src="icon.svg" alt="矢量群岛 Logo" width="160" />
 
 Godot 4.7 制作的 **3D 场景 + 2.5D 玩法** 本地分屏即时战略游戏（2-4 人）。
 玩家各占一座随机岛屿：采集木材/铁/铜 → 在研究所解锁科技 → 建弩炮（手动瞄准）、生产无人机（自动/远控/编程飞控 + 航弹）→ 跨海摧毁其他玩家基地。

@@ -909,8 +909,8 @@ func _test_main_menu_settings() -> void:
 	_check(scene.get_node_or_null("UI/Root/RightLogo") != null, "主菜单右侧 Logo 区域存在")
 	var logo_image: TextureRect = scene.get_node_or_null("UI/Root/RightLogo/LogoVBox/LogoImage") as TextureRect
 	_check(logo_image != null and logo_image.texture != null, "主菜单右翼显示剪纸风 Logo 徽标")
-	_check(FileAccess.file_exists("res://assets/branding/logo.svg"), "Logo 资源文件存在")
-	_check(String(ProjectSettings.get_setting("application/config/icon", "")) == "res://assets/branding/logo.svg", "项目窗口图标使用 Logo")
+	_check(FileAccess.file_exists("res://icon.svg"), "Logo 资源文件（icon.svg）存在")
+	_check(String(ProjectSettings.get_setting("application/config/icon", "")) == "res://icon.svg", "项目窗口图标使用 Logo")
 	_check(scene.get_node_or_null("UI/Root/Backdrop") != null, "主菜单使用卡通星光背景")
 	var credits_label: Label = scene.get_node_or_null("UI/Root/Credits")
 	_check(credits_label != null and credits_label.text.find("鸣谢") >= 0, "主菜单包含鸣谢名单")
