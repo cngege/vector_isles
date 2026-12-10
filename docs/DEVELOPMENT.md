@@ -84,6 +84,7 @@ addons/ziva_agent/       编辑器 AI 插件，不参与游戏运行；无需修
 - 文档/源码含中文，避免 PowerShell 编码转换；使用编辑工具。
 - `project.godot*.tmp`、`~libziva_agent...dll` 是临时文件，不应提交；`.acl-recovery/` 是本地 sandbox 恢复产物，已忽略。
 - `.dsh/`（godomaster 技能等）是本地 agent 配置，git 忽略；其他 AI 不能从仓库继承，请按 AGENTS.md/文档执行。
+- 视觉子代理（MiniMax M4）**不能直接生图**：Logo/图标/画面类任务让它产**代码**（手写 SVG、HTML/CSS、`.gdshader`、`MeshKit` 程序化网格），再用 `--import` + `run_scene`/截图在引擎内验收；不要依赖图像生成通道。
 
 ## 10. 验收清单
 

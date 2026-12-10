@@ -81,6 +81,7 @@ Start-Process "$proj\exe\vector-isles.exe" -ArgumentList '--headless','--quit-af
 10. **文档同步**：功能变更更新 README 阶段表/数值、DESIGN 对应章节、测试数量（369→新数字）。
 11. **提交卫生**：不要提交 `.godot/`、`exe/`、`*.pck`、`.dsh/`、`.acl-recovery/`、临时 `~*.dll`；已有历史入库的 `.converge/` 不要继续扩展或新增；提交前 `git status --short` 应为空（除已忽略文件）。
 12. **完成标准**：测试通过 + 构建可启动 + README/DESIGN/测试数同步 + 截图（若 UI）+ Git 提交；报告里写清实际运行命令与结果，不要声称未执行的验证。
+13. **视觉任务的产出方式**：视觉子代理（MiniMax M4）**不能直接生成图片**——画面/图标/Logo/UI 图形类任务一律让它用**代码**完成：手写 `SVG`、`HTML/CSS`、`.gdshader`、`MeshKit` 程序化网格等；不要依赖图像生成通道，也不要让位图素材成为唯一来源。代码产出的视觉物必须在本仓库内 `--import` 后用 `run_scene`/截图验收。
 
 ---
 
