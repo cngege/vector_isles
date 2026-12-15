@@ -55,7 +55,7 @@ addons/ziva_agent/       编辑器 AI 插件，不参与游戏运行；无需修
 
 ## 6. 测试规范
 
-- 测试入口：`tests/smoke_test.gd`，SceneTree 脚本，不依赖渲染；当前 **438** 断言。
+- 测试入口：`tests/smoke_test.gd`，SceneTree 脚本，不依赖渲染；当前 **466** 断言。
 - 固定种子/注入随机：岛布局用固定 RNG seed；自动飞控用 `lost_roll` 注入；避免真实手柄依赖。
 - 新测试失败要修到 green；不要通过放宽断言掩盖逻辑错误（尤其是数值/冷却/可见性）。
 - 4 人分屏/紧凑 HUD 需要断言面板不越界、关键控件可见。
@@ -69,7 +69,10 @@ addons/ziva_agent/       编辑器 AI 插件，不参与游戏运行；无需修
 - `GameConst.DRONE_*` / `POWER_PLANT_*`：无人机成本/速度/生产时间/发电厂供电；九阶段：`DRONE_BOMB_DAMAGE=60`、`DRONE_BOMB_SLOTS_BASE/DUAL`、`DRONE_REMOTE_LIFETIME_MULT`、`RADAR_OWN_*_CODE`、`ISLAND_AREA_SCALE`。
 - `PlayerState.drone_bombs` 记录已挂载航弹数（`drone_has_bomb` 为只读 getter）；`bomb_slots()` = 1/2；`aim_initialized` 控制首次打开自动校准。
 - 九阶段已移除 `target_index/target_display`：自动飞控随机选敌、编程暂取最近敌、弩炮多目标解算（`ballista_solutions`）；不要再恢复手动选敌。
-- NPC 视觉契约：`Worker._body` 必须仍是 `MeshInstance3D`（`_process` 浮动其 `position.y`，基准 0.55）；`Worker._build_visual()` 纸片网格坐标统一减去 0.55，新增网格须为 `Worker` 子节点以便渲染层递归应用。
+- NPC 视觉契约：`Worker._body` 必须仍是 `MeshInstance3D`（`_process` 浮动其 `position.y`，基准 0.55）；`Worker._build_visual()` 纸片网格坐标统一减去 0.55，新增网格须为 `Worker` 子节点以便渲染层递归应用。**十阶段起用户明确要求保留该剪纸 2D 风格，不要退回胶囊/球体**；测试 `_test_phase10_island_names` 有 `Body/Marker/Shadow` 结构回归断言。
+- 十阶段：`GameConst.ISLAND_NAMES_BY_SLOT`（按蓝/红/绿/黄各 3 个主题岛名）与 `GameConst.pick_island_name(index, used, rng)`；`GameManager._used_island_names` 记录本局已用名——改岛名/加颜色时必须保持颜色池互不重叠与去重。
+- 十阶段：手柄断连提示由 `GameManager._on_joy_connection_changed`（连接 `Input.joy_connection_changed`）→ `PlayerHUD.set_controller_disconnected()`；HUD 最上层 `DisconnectOverlay` + `_tick_disconnect_pulse(delta)`；文案/缩放常量在 `GameConst.CONTROLLER_DISCONNECT_*`；只影响 `kind=="gamepad"` 且 `joy_device` 匹配的玩家。
+- 十阶段：瞄准面板标题固定「弩炮瞄准」，冷却进度只在内容第 1 行（`_aim_row_text(0)`）与橙色高亮；不要再把冷却加回标题。
 - `GameConst.BUILDING_SITES` 与 `IslandBuilder._reserved_sites()`：建筑占位防重叠；新增固定建筑必须同时加占位半径。
 - `PlayerState`：资源、研究、弩炮/瞄准、NPC、无人机/程序、发电厂、统计。
 

@@ -25,6 +25,8 @@ var elimination_order: Array = []
 var _changing_scene := false
 ## 九阶段：采集飘字合并缓冲（key = "玩家:wood|mine"）
 var _resource_gain_buffer: Dictionary = {}
+## 十阶段：本局已使用的岛屿名（生成时保证玩家之间不重名）
+var _used_island_names: Dictionary = {}
 
 
 func _ready() -> void:
@@ -32,6 +34,11 @@ func _ready() -> void:
 		Session.setup_debug(int(ProjectSettings.get_setting("vector_isles/debug_player_count", 2)))
 	var count: int = clampi(Session.players.size(), GameConst.MIN_PLAYERS, GameConst.MAX_PLAYERS)
 	rng.randomize()
+	_used_island_names.clear()
+	_resource_gain_buffer.clear()
+	# 十阶段：监听手柄连接/断开，在该玩家的分屏区域显示/隐藏「玩家控制器已经断开」
+	if not Input.joy_connection_changed.is_connected(_on_joy_connection_changed):
+		Input.joy_connection_changed.connect(_on_joy_connection_changed)
 	var centers: Array = []
 	var radii: Array = []
 	var angle_offset: float = rng.randf_range(0.0, TAU)
@@ -58,6 +65,22 @@ func _ready() -> void:
 			_spawn_npc(p.index, true)
 		p.npc_spawn_timer = GameConst.NPC_SPAWN_INTERVAL
 		rigs[p.index].hud.flash_hint("在研究所解锁模块，生产无人机，摧毁敌岛基地！")
+
+
+func _exit_tree() -> void:
+	if Input.joy_connection_changed.is_connected(_on_joy_connection_changed):
+		Input.joy_connection_changed.disconnect(_on_joy_connection_changed)
+
+
+## 十阶段：手柄连接状态变化。某玩家使用的手柄断开时，只在该玩家的分屏区域显示断连提示；重连后隐藏。
+func _on_joy_connection_changed(device: int, connected: bool) -> void:
+	if device < 0:
+		return
+	for p in players:
+		if p == null or p.kind == "keyboard" or p.joy_device != device:
+			continue
+		if p.index >= 0 and p.index < rigs.size() and rigs[p.index] != null:
+			rigs[p.index].hud.set_controller_disconnected(not connected)
 
 
 # ---------------------------------------------------------------- 初始化
@@ -153,7 +176,9 @@ func _create_player(index: int, center: Vector3, radius: float, cell: Control) -
 	state.joy_device = int(data["joy_device"])
 	# 七阶段：为发射者随机生成命中方位偏移（不显示给玩家，初始瞄准不会直接命中）；九阶段起每次发射后重新随机
 	state.ballista_aim_offset = _roll_ballista_offset()
-	state.island_name = GameConst.ISLAND_NAMES[rng.randi_range(0, GameConst.ISLAND_NAMES.size() - 1)]
+	# 十阶段：按颜色预置池随机选岛名，且本局玩家之间不重复（红方/蓝方不再同名）
+	state.island_name = GameConst.pick_island_name(index, _used_island_names, rng)
+	_used_island_names[state.island_name] = true
 	add_child(state)
 	players.append(state)
 

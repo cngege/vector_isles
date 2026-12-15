@@ -44,6 +44,8 @@ func _run() -> void:
 	await _test_remote_boost()
 	await _test_phase9_world()
 	await _test_phase9_aim_targets()
+	await _test_phase10_island_names()
+	await _test_phase10_disconnect()
 	await _test_drone_program_editing()
 	await _test_game_over_gamepad_return()
 	if failures == 0:
@@ -551,13 +553,14 @@ func _test_game_integration() -> void:
 	_check(p0.get_resource("copper") == bolt_copper_before - int(GameConst.BALLISTA_BOLT_COST["copper"]), "每箭消耗铜 1")
 	# 九阶段调整：发射后偏差角重新随机（修复后续几发角度固定不变）
 	_check(absf(p0.ballista_aim_offset - offset_first) >= GameConst.BALLISTA_AIM_OFFSET_REROLL_MIN_DELTA and absf(p0.ballista_aim_offset) >= GameConst.BALLISTA_AIM_OFFSET_MIN and absf(p0.ballista_aim_offset) <= GameConst.BALLISTA_AIM_OFFSET_MAX, "每次发射后命中偏差角重新随机（%.1f° → %.1f°）" % [offset_first, p0.ballista_aim_offset])
-	# 九阶段调整：弩炮冷却时间在瞄准面板中体现（标题 + 第 1 行实时倒计时，装填中橙色高亮）
+	# 九阶段调整：弩炮冷却时间在瞄准面板中体现；十阶段：只在内容中显示，标题不重复显示冷却
 	p0.cooldown = 3.4
 	game.open_aim_panel(0)
 	await process_frame
-	_check(rig0.hud._panel_title.text.find("装填中") >= 0 and rig0.hud._panel_title.text.find("3.4") >= 0, "瞄准面板标题显示装填冷却（%s）" % rig0.hud._panel_title.text)
+	_check(rig0.hud._panel_title.text == "弩炮瞄准", "瞄准面板标题保持「弩炮瞄准」、不重复显示冷却（%s）" % rig0.hud._panel_title.text)
 	var cd_row: String = String((rig0.hud._panel_rows[0] as Label).text) if rig0.hud._panel_rows.size() > 0 else ""
-	_check(cd_row.find("装填中 3.4 秒") >= 0, "瞄准面板第 1 行显示剩余装填时间（%s）" % cd_row.strip_edges())
+	_check(cd_row.find("装填中 3.4 秒") >= 0, "瞄准面板内容第 1 行显示剩余装填时间（%s）" % cd_row.strip_edges())
+	_check((rig0.hud._panel_rows[0] as Label).get_theme_color("font_color").is_equal_approx(Color(1.0, 0.74, 0.42)), "装填中冷却行橙色高亮")
 	rig0.hud.close_panel()
 	p0.cooldown = GameConst.BALLISTA_RELOAD_TIME
 	# 装填期间不能再次发射
@@ -578,7 +581,7 @@ func _test_game_integration() -> void:
 	game.open_aim_panel(0)
 	await process_frame
 	_check(is_equal_approx(p0.aim_bearing, 0.0) and is_equal_approx(p0.aim_elevation, 45.0), "装填重置后重开面板保持 0°/45°，不会自动对回目标")
-	_check(rig0.hud._aim_row_text(0).find("装填就绪") >= 0 and rig0.hud._panel_title.text.find("装填就绪") >= 0, "装填完成后瞄准面板显示装填就绪（标题与第 1 行）")
+	_check(rig0.hud._aim_row_text(0).find("装填就绪") >= 0 and rig0.hud._panel_title.text == "弩炮瞄准", "装填完成后内容显示就绪、标题仍不显示冷却（%s）" % rig0.hud._panel_title.text)
 	p0.aim_bearing = fposmod(p0.aim_bearing + 90.0, 360.0)
 	var hp_miss: int = p1.base_hp
 	var offset_before_miss: float = p0.ballista_aim_offset
@@ -1935,6 +1938,145 @@ func _test_phase9_aim_targets() -> void:
 	_check(rd.alive, "远控无人机 24.5 秒时仍存活（上限 36 秒）")
 	rd.take_down()
 	await process_frame
+	root.remove_child(game)
+	game.queue_free()
+	await process_frame
+	Session.reset()
+
+
+## 十阶段：按颜色预置岛名、随机不重复；并回归确认 NPC 2D 剪纸风格未被删除。
+func _test_phase10_island_names() -> void:
+	print("-- phase10 island names & npc paper style --")
+	_check(GameConst.ISLAND_NAMES_BY_SLOT.size() == 4, "蓝/红/绿/黄四种颜色各预置一组岛屿名")
+	var name_owner: Dictionary = {}
+	var pools_ok := true
+	for ci in range(GameConst.ISLAND_NAMES_BY_SLOT.size()):
+		var pool: Array = GameConst.ISLAND_NAMES_BY_SLOT[ci]
+		if pool.size() < 3:
+			pools_ok = false
+		for n in pool:
+			if name_owner.has(String(n)):
+				pools_ok = false
+			name_owner[String(n)] = ci
+	_check(pools_ok, "每种颜色预置 ≥3 个岛名且不跨颜色重复（共 %d 个）" % name_owner.size())
+	# 随机生成：12 组种子下每色都能抽到不同名字、同局 4 人绝不重复
+	var seen: Array = [{}, {}, {}, {}]
+	var seeds_ok := true
+	for seed_val in range(1, 13):
+		var rng := RandomNumberGenerator.new()
+		rng.seed = seed_val
+		var used: Dictionary = {}
+		for i in range(4):
+			var n := GameConst.pick_island_name(i, used, rng)
+			if not (n in GameConst.ISLAND_NAMES_BY_SLOT[i]):
+				seeds_ok = false
+			used[n] = true
+			seen[i][n] = true
+		if used.size() != 4:
+			seeds_ok = false
+	_check(seeds_ok, "12 组随机种子：岛名均来自对应颜色池且同局 4 人互不重复")
+	for i in range(4):
+		_check(seen[i].size() >= 2, "%s 随机选名有变化（12 次出现 %d 个不同岛名）" % [GameConst.player_name(i), seen[i].size()])
+	# 实际对局：4 人各自颜色池 + 全局不重复；红蓝不再同名
+	Session.setup_debug(4)
+	var game = load("res://scenes/game.tscn").instantiate()
+	root.add_child(game)
+	await process_frame
+	await process_frame
+	var names: Array = []
+	var in_pool_ok := true
+	for i in range(4):
+		var n: String = game.players[i].island_name
+		names.append(n)
+		if not (n in GameConst.ISLAND_NAMES_BY_SLOT[i]):
+			in_pool_ok = false
+	_check(in_pool_ok, "实际对局：4 名玩家岛名均来自各自颜色预置名（%s）" % str(names))
+	var uniq: Dictionary = {}
+	for n in names:
+		uniq[n] = true
+	_check(uniq.size() == 4, "实际对局：4 名玩家岛屿名互不重复（%s）" % str(names))
+	_check(game.players[0].island_name != "赤岩岛" and game.players[1].island_name != game.players[0].island_name, "红方与蓝方不再都叫赤岩岛（蓝=%s，红=%s）" % [game.players[0].island_name, game.players[1].island_name])
+	_check(game.players[1].island_name in GameConst.ISLAND_NAMES_BY_SLOT[1], "红方岛屿从红色系预置名中选（%s）" % game.players[1].island_name)
+	# NPC 2D 剪纸小人保持：Body（合并纸片网格）+ Marker + Shadow
+	var npc: Worker = game.players[0].workers[0]
+	var body_node := npc.get_node_or_null("Body") as MeshInstance3D
+	var marker_node := npc.get_node_or_null("Marker") as MeshInstance3D
+	var shadow_node := npc.get_node_or_null("Shadow") as MeshInstance3D
+	_check(npc._body != null and npc._body == body_node and body_node != null and marker_node != null and shadow_node != null, "NPC 保持九阶段剪纸小人模型（Body/Marker/Shadow 均保留）")
+	var body_verts := 0
+	if body_node != null and body_node.mesh != null:
+		body_verts = body_node.mesh.get_faces().size()
+	_check(body_verts >= 60, "NPC 仍为合并的剪纸纸片网格（%d 个顶点，单网格）" % body_verts)
+	root.remove_child(game)
+	game.queue_free()
+	await process_frame
+	Session.reset()
+
+
+## 十阶段：手柄断开时只在该玩家显示区域居中显示「玩家控制器已经断开」，带持续小幅缩放；重连隐藏。
+func _test_phase10_disconnect() -> void:
+	print("-- phase10 controller disconnect --")
+	Session.setup_debug(2)
+	var game = load("res://scenes/game.tscn").instantiate()
+	root.add_child(game)
+	await process_frame
+	await process_frame
+	var rig0: PlayerRig = game.rigs[0]
+	var rig1: PlayerRig = game.rigs[1]
+	var p0: PlayerState = game.players[0]
+	var p1: PlayerState = game.players[1]
+	_check(p0.kind == "keyboard" and p1.kind == "gamepad", "测试局 P1 键鼠、P2 手柄（joy_device=%d）" % p1.joy_device)
+	_check(not rig0.hud.controller_disconnected() and not rig1.hud.controller_disconnected(), "初始不显示控制器断开提示")
+	# 断开 P2 手柄（真实 Input 信号路径）
+	Input.joy_connection_changed.emit(p1.joy_device, false)
+	await process_frame
+	_check(rig1.hud.controller_disconnected() and rig1.hud._disconnect_overlay.visible, "手柄断开后在该玩家显示区域显示断连提示层")
+	_check(rig1.hud._disconnect_label != null and rig1.hud._disconnect_label.text == "玩家控制器已经断开", "断连提示文案为「玩家控制器已经断开」")
+	_check(not rig0.hud.controller_disconnected() and not rig0.hud._disconnect_overlay.visible, "其他玩家（键鼠）不受影响，不显示断连提示")
+	_check(rig1.hud._disconnect_overlay.get_index() == rig1.hud.get_child_count() - 1, "断连提示位于该玩家 HUD 最上层")
+	# 居中于该玩家显示区域
+	await process_frame
+	var vp_size: Vector2 = rig1.hud.get_viewport_rect().size
+	var label_center: Vector2 = rig1.hud._disconnect_label.get_global_transform() * (rig1.hud._disconnect_label.size * 0.5)
+	_check(label_center.distance_to(vp_size * 0.5) < 12.0, "断连提示居中于玩家显示区域（%s / %s）" % [label_center, vp_size * 0.5])
+	# 持续小幅缩放动画（确定性步进，不依赖真实帧率）
+	rig1.hud.set_process(false)
+	rig1.hud._tick_disconnect_pulse(0.34)
+	var pulse_hi: float = rig1.hud._disconnect_label.scale.x
+	rig1.hud._tick_disconnect_pulse(0.34)
+	var pulse_mid: float = rig1.hud._disconnect_label.scale.x
+	rig1.hud._tick_disconnect_pulse(0.34)
+	var pulse_lo: float = rig1.hud._disconnect_label.scale.x
+	_check(pulse_hi > 1.03 and pulse_mid < pulse_hi and pulse_lo < 0.97, "断连提示持续小幅循环缩放（%.3f → %.3f → %.3f）" % [pulse_hi, pulse_mid, pulse_lo])
+	_check(pulse_hi <= 1.07 and pulse_lo >= 0.93, "缩放幅度很小（0.94–1.06 之间）")
+	_check(is_equal_approx(rig1.hud._disconnect_label.scale.x, rig1.hud._disconnect_label.scale.y), "缩放为等比（不拉伸文字）")
+	rig1.hud.set_process(true)
+	# 自动刷新：恢复 _process 后缩放会继续变化
+	var auto_before: Vector2 = rig1.hud._disconnect_label.scale
+	await _step_frames(8, 1.0)
+	_check(rig1.hud._disconnect_label.scale != auto_before, "断连提示由 HUD 逐帧自动播放缩放动画（%.3f → %.3f）" % [auto_before.x, rig1.hud._disconnect_label.scale.x])
+	# 重连后隐藏
+	Input.joy_connection_changed.emit(p1.joy_device, true)
+	await process_frame
+	_check(not rig1.hud.controller_disconnected() and not rig1.hud._disconnect_overlay.visible, "手柄重连后隐藏断连提示")
+	# 其他设备断开不影响该玩家
+	Input.joy_connection_changed.emit(p1.joy_device + 5, false)
+	await process_frame
+	_check(not rig1.hud.controller_disconnected(), "其他手柄设备断开不影响该玩家")
+	root.remove_child(game)
+	game.queue_free()
+	await process_frame
+	Session.reset()
+	# 4 人局：只有手柄断开的玩家显示提示
+	Session.setup_debug(4)
+	game = load("res://scenes/game.tscn").instantiate()
+	root.add_child(game)
+	await process_frame
+	await process_frame
+	var p2: PlayerState = game.players[2]
+	Input.joy_connection_changed.emit(p2.joy_device, false)
+	await process_frame
+	_check(game.rigs[2].hud.controller_disconnected() and not game.rigs[0].hud.controller_disconnected() and not game.rigs[1].hud.controller_disconnected() and not game.rigs[3].hud.controller_disconnected(), "4 人局：只有手柄断开的玩家显示断连提示")
 	root.remove_child(game)
 	game.queue_free()
 	await process_frame

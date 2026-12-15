@@ -12,7 +12,19 @@ const PLAYER_COLORS: Array = [
 	Color(0.917647, 0.701961, 0.031373),
 ]
 const PLAYER_NAMES: Array = ["蓝方", "红方", "绿方", "黄方"]
-const ISLAND_NAMES: Array = ["青木岛", "赤岩岛", "雾隐岛", "金沙滩", "苍翠岛", "琥珀岛"]
+## 十阶段：每种颜色预置多个岛屿名（按玩家配色槽位：蓝/红/绿/黄），生成时在对应池内随机选一个并保证不重复。
+## 颜色池互不重叠，所以红方/蓝方不会再出现同名岛（例如都叫「赤岩岛」）。
+const ISLAND_NAMES_BY_SLOT: Array = [
+	["青木岛", "雾隐岛", "碧波岛"],   # 蓝方
+	["赤岩岛", "绯霞岛", "红枫岛"],   # 红方
+	["苍翠岛", "翡翠岛", "青萝岛"],   # 绿方
+	["金沙滩", "琥珀岛", "暖沙岛"],   # 黄方
+]
+
+## 十阶段：控制器断开提示（居中大字 + 持续小幅缩放）
+const CONTROLLER_DISCONNECT_TEXT := "玩家控制器已经断开"
+const CONTROLLER_DISCONNECT_PULSE_AMP := 0.06
+const CONTROLLER_DISCONNECT_PULSE_SPEED := 4.6
 
 ## 资源表：数据驱动，新增资源只需追加一行（资源点 res_type 即其下标）
 const RESOURCES: Array = [
@@ -321,6 +333,24 @@ static func player_color(index: int) -> Color:
 
 static func player_name(index: int) -> String:
 	return PLAYER_NAMES[index % PLAYER_NAMES.size()]
+
+
+## 十阶段：按颜色槽位从预置池随机选一个未使用过的岛名。
+## 正常情况各颜色池互不重叠 → 1 次 rng 抽取且必不重复；若出现同池多次调用（或未来人数扩展）则显式跳过已用名并回退到全池未用名。
+static func pick_island_name(index: int, used: Dictionary, rng: RandomNumberGenerator) -> String:
+	var pool: Array = ISLAND_NAMES_BY_SLOT[index % ISLAND_NAMES_BY_SLOT.size()]
+	var unused: Array = []
+	for n in pool:
+		if not used.has(String(n)):
+			unused.append(String(n))
+	if unused.is_empty():
+		for arr in ISLAND_NAMES_BY_SLOT:
+			for n in arr:
+				if not used.has(String(n)):
+					unused.append(String(n))
+	if unused.is_empty():
+		unused = pool
+	return String(unused[rng.randi_range(0, unused.size() - 1)])
 
 
 ## 自动飞控是否飞丢：roll ∈ [0,1)。返回 true = 飞丢。

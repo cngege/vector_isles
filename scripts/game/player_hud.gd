@@ -35,6 +35,10 @@ var _radar_drone: Drone = null
 var _low_hp: Control = null
 var _hit_flash: ColorRect = null
 var _defeat: Label = null
+## 十阶段：控制器断开提示（居中大字 + 持续小幅缩放动画）
+var _disconnect_overlay: Control = null
+var _disconnect_label: Label = null
+var _disconnect_time := 0.0
 
 var _flash_time := 0.0
 var _hit_time := 0.0
@@ -255,6 +259,8 @@ func _process(delta: float) -> void:
 		if _panel_mode == PANEL_PROGRAM and _panel_rows.size() != _row_count(_panel_mode):
 			_rebuild_panel()
 		_refresh_panel()
+	if _disconnect_overlay != null and _disconnect_overlay.visible:
+		_tick_disconnect_pulse(delta)
 	if _radar_panel and _radar_panel.visible:
 		_update_radar(delta)
 	if state.is_low_hp():
@@ -294,6 +300,8 @@ func _apply_compact() -> void:
 		_panel_title.add_theme_font_size_override("font_size", 17 if compact else 22)
 	if _panel_footer:
 		_panel_footer.add_theme_font_size_override("font_size", 10 if compact else 12)
+	if _disconnect_label:
+		_disconnect_label.add_theme_font_size_override("font_size", 26 if compact else 44)
 	_update_panel_spacing()
 	_update_top_visibility()
 
@@ -335,6 +343,67 @@ func _build() -> void:
 	_defeat.grow_vertical = Control.GROW_DIRECTION_BOTH
 	_defeat.visible = false
 	add_child(_defeat)
+
+	_build_disconnect_overlay()
+
+
+## 十阶段：控制器断开提示层——半透明压暗 + 居中大字「玩家控制器已经断开」，位于 HUD 最上层。
+func _build_disconnect_overlay() -> void:
+	_disconnect_overlay = Control.new()
+	_disconnect_overlay.name = "DisconnectOverlay"
+	_disconnect_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_disconnect_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_disconnect_overlay.visible = false
+	add_child(_disconnect_overlay)
+	var dim := ColorRect.new()
+	dim.name = "Dim"
+	dim.color = Color(0.06, 0.05, 0.10, 0.46)
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_disconnect_overlay.add_child(dim)
+	var center := CenterContainer.new()
+	center.name = "Center"
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_disconnect_overlay.add_child(center)
+	_disconnect_label = Label.new()
+	_disconnect_label.name = "DisconnectLabel"
+	_disconnect_label.text = GameConst.CONTROLLER_DISCONNECT_TEXT
+	_disconnect_label.add_theme_font_size_override("font_size", 44)
+	_disconnect_label.add_theme_color_override("font_color", Color(1.0, 0.92, 0.62))
+	_disconnect_label.add_theme_color_override("font_outline_color", Color(0.12, 0.10, 0.18, 1.0))
+	_disconnect_label.add_theme_constant_override("outline_size", 10)
+	_disconnect_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_disconnect_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_disconnect_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	center.add_child(_disconnect_label)
+
+
+## 十阶段：控制器断开/重连时由 GameManager 调用（只影响该玩家自己的 HUD）。
+func set_controller_disconnected(disconnected: bool) -> void:
+	if _disconnect_overlay == null:
+		return
+	_disconnect_overlay.visible = disconnected
+	if disconnected:
+		_disconnect_time = 0.0
+		if _disconnect_label != null:
+			_disconnect_label.scale = Vector2.ONE
+			_disconnect_label.pivot_offset = _disconnect_label.size * 0.5
+	_disconnect_overlay.move_to_front()
+
+
+func controller_disconnected() -> bool:
+	return _disconnect_overlay != null and _disconnect_overlay.visible
+
+
+## 十阶段：断连提示的循环小幅缩放（1.0 ± 0.06，约 1.37 秒一个周期）；拆成独立方法便于确定性测试。
+func _tick_disconnect_pulse(delta: float) -> void:
+	if _disconnect_overlay == null or not _disconnect_overlay.visible or _disconnect_label == null:
+		return
+	_disconnect_time += delta
+	var pulse: float = 1.0 + GameConst.CONTROLLER_DISCONNECT_PULSE_AMP * sin(_disconnect_time * GameConst.CONTROLLER_DISCONNECT_PULSE_SPEED)
+	_disconnect_label.pivot_offset = _disconnect_label.size * 0.5
+	_disconnect_label.scale = Vector2(pulse, pulse)
 
 
 func _build_top() -> void:
@@ -605,8 +674,8 @@ func _refresh_panel() -> void:
 		PANEL_OPS:
 			_panel_title.text = "作战面板 · 弩炮与无人机"
 		PANEL_AIM:
-			# 九阶段调整：标题同步显示装填冷却，打开面板即可看到还需等待多久
-			_panel_title.text = ("弩炮瞄准 · 装填中 %.1f 秒" % state.cooldown) if state.cooldown > 0.0 else "弩炮瞄准 · 装填就绪"
+			# 十阶段调整：冷却进度只保留在面板内容（第 1 行 + 橙色高亮），标题不再重复显示
+			_panel_title.text = "弩炮瞄准"
 		PANEL_PROGRAM:
 			_panel_title.text = "无人机积木程序"
 			var have: int = program_blocks().size()
