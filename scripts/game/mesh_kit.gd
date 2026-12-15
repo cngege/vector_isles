@@ -129,13 +129,22 @@ static func scallop(ang: float, lobes: int, amp: float, phase: float = 0.0) -> f
 	return amp * absf(sin(ang * float(lobes) * 0.5 + phase))
 
 
-## 纸片圆盘：顶面位于 center.y，向下挤出 thick 的侧壁；外缘为扇贝剪口。
+## 九阶段：纸层轮廓系数 = 扇贝剪口 + 可选的低频不规则起伏（复原一阶段的岛屿不规则形状）。
+## wobble = 1.0 时使用原公式：1 + 0.075·sin(3a+seed_a) + 0.045·sin(7a+seed_b)（±12% 起伏）。
+static func contour_factor(ang: float, lobes: int, amp: float, phase: float = 0.0, wobble: float = 0.0, seed_a: float = 0.0, seed_b: float = 0.0) -> float:
+	var f: float = 1.0 + scallop(ang, lobes, amp, phase)
+	if wobble > 0.0:
+		f += wobble * (0.075 * sin(ang * 3.0 + seed_a) + 0.045 * sin(ang * 7.0 + seed_b))
+	return f
+
+
+## 纸片圆盘：顶面位于 center.y，向下挤出 thick 的侧壁；外缘为扇贝剪口 + 可选不规则起伏。
 ## segs 建议取 lobes 的 6 倍以上，保证扇贝轮廓圆滑。
-static func add_disc(st: SurfaceTool, center: Vector3, radius: float, lobes: int, amp: float, phase: float, thick: float, top_color: Color, side_color: Color, segs: int) -> void:
+static func add_disc(st: SurfaceTool, center: Vector3, radius: float, lobes: int, amp: float, phase: float, thick: float, top_color: Color, side_color: Color, segs: int, wobble: float = 0.0, seed_a: float = 0.0, seed_b: float = 0.0) -> void:
 	var pts: Array = []
 	for i in range(segs):
 		var ang: float = TAU * float(i) / float(segs)
-		var r: float = radius * (1.0 + scallop(ang, lobes, amp, phase))
+		var r: float = radius * contour_factor(ang, lobes, amp, phase, wobble, seed_a, seed_b)
 		pts.append(Vector3(center.x + cos(ang) * r, center.y, center.z + sin(ang) * r))
 	for i in range(segs):
 		var j: int = (i + 1) % segs
@@ -147,15 +156,17 @@ static func add_disc(st: SurfaceTool, center: Vector3, radius: float, lobes: int
 			_quad(st, pts[i], pts[i] + dn, pts[j] + dn, pts[j], n, side_color)
 
 
-## 纸片圆环：外缘扇贝剪口 + 向下挤出的侧壁；内缘为光滑圆（通常被上层纸片盖住）。
-static func add_ring(st: SurfaceTool, center: Vector3, outer_r: float, inner_r: float, lobes: int, amp: float, phase: float, thick: float, top_color: Color, side_color: Color, segs: int) -> void:
+## 纸片圆环：外缘扇贝剪口 + 可选不规则起伏 + 向下挤出的侧壁；内缘跟随同一轮廓系数（环带等比例收缩）。
+static func add_ring(st: SurfaceTool, center: Vector3, outer_r: float, inner_r: float, lobes: int, amp: float, phase: float, thick: float, top_color: Color, side_color: Color, segs: int, wobble: float = 0.0, seed_a: float = 0.0, seed_b: float = 0.0) -> void:
 	var outer: Array = []
 	var inner: Array = []
 	for i in range(segs):
 		var ang: float = TAU * float(i) / float(segs)
-		var r: float = outer_r * (1.0 + scallop(ang, lobes, amp, phase))
+		var f: float = contour_factor(ang, lobes, amp, phase, wobble, seed_a, seed_b)
+		var r: float = outer_r * f
 		outer.append(Vector3(center.x + cos(ang) * r, center.y, center.z + sin(ang) * r))
-		inner.append(Vector3(center.x + cos(ang) * inner_r, center.y, center.z + sin(ang) * inner_r))
+		var ri: float = inner_r * f
+		inner.append(Vector3(center.x + cos(ang) * ri, center.y, center.z + sin(ang) * ri))
 	for i in range(segs):
 		var j: int = (i + 1) % segs
 		_quad(st, inner[i], outer[i], outer[j], inner[j], Vector3.UP, top_color)

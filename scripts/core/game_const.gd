@@ -42,6 +42,13 @@ const WORKER_SPEED := 5.0
 const TREE_AMOUNT := 30
 const ORE_AMOUNT := 40
 const RESOURCE_RESPAWN_TIME := 20.0
+## 九阶段：树木采集动画与自动补种——采集时缩小、耗尽消失；岛上存活树 ≤3 时立刻在别处长新树（生长动画）
+const TREE_MIN_TREES := 3
+const TREE_GROW_TIME := 0.55
+const TREE_SHRINK_TIME := 0.22
+const TREE_DEPLETE_TIME := 0.35
+## 九阶段：采集飘字合并窗口（同一建筑短时间内的多次采集合并成一条，避免多个 NPC 同点飘字重叠）
+const RESOURCE_FLOAT_MERGE_TIME := 0.30
 
 ## 弩炮（二阶段：伤害减半；三阶段：手动调整水平/垂直瞄准；五阶段：装填 10 秒 + 每箭消耗资源）
 const BALLISTA_DAMAGE_BY_LEVEL: Array = [5, 10]
@@ -60,6 +67,11 @@ const BALLISTA_HIT_RANGE_TOL := 30.0
 const BALLISTA_ELEVATION_MIN := 15.0
 const BALLISTA_ELEVATION_MAX := 75.0
 const BALLISTA_AIM_STEP := 2.0
+## 九阶段：长按方向键快速调整瞄准角度（按下后延迟 0.28 秒开始连续调整，速率 5→14 步/秒线性加速）
+const BALLISTA_AIM_HOLD_DELAY := 0.28
+const BALLISTA_AIM_HOLD_RAMP := 1.1
+const BALLISTA_AIM_HOLD_RATE_START := 5.0
+const BALLISTA_AIM_HOLD_RATE_MAX := 14.0
 ## 七阶段：每张地图为发射者随机生成一个固定的“命中方位偏移”（不显示、初始瞄准不命中）
 const BALLISTA_AIM_OFFSET_MIN := 8.0
 const BALLISTA_AIM_OFFSET_MAX := 22.0
@@ -101,6 +113,12 @@ const RESEARCH_TECHS: Array = [
 		"desc": "可为无人机挂载航弹，命中后爆炸并造成伤害",
 		"cost": {"wood": 20, "iron": 25, "copper": 15},
 		"time": 12.0, "requires": ["drone_factory"], "placeholder": false,
+	},
+	{
+		"id": "drone_bomb_slot", "name": "无人机多弹挂架",
+		"desc": "挂载槽位 1 → 2 枚（每枚航弹伤害为原伤害的一半，两枚合计与旧版相同）",
+		"cost": {"wood": 25, "iron": 35, "copper": 25},
+		"time": 16.0, "requires": ["drone_bomb"], "placeholder": false,
 	},
 	{
 		"id": "drone_autopilot", "name": "无人机自动飞控",
@@ -157,10 +175,15 @@ const DRONE_SPEED := 20.0
 const DRONE_TURN_RATE := 2.4
 ## 手动远控加速：长按加速键（键鼠 Shift / 手柄 RT-ZR）时飞行速度提高 1/3（×4/3）。
 const DRONE_BOOST_MULT := 4.0 / 3.0
-const DRONE_BOMB_DAMAGE := 120
+## 九阶段：每枚航弹伤害减半（120 → 60）；默认 1 个挂载槽位，研究「无人机多弹挂架」后 2 个槽位。
+const DRONE_BOMB_DAMAGE := 60
+const DRONE_BOMB_SLOTS_BASE := 1
+const DRONE_BOMB_SLOTS_DUAL := 2
 const DRONE_CONTACT_DIST := 9.0
 const DRONE_ALTITUDE := 10.0
 const DRONE_MAX_LIFETIME := 24.0
+## 九阶段：手动远控存活时间 +50%（24 → 36 秒），给新手更多操作容错；自动/编程飞控不变。
+const DRONE_REMOTE_LIFETIME_MULT := 1.5
 const DRONE_DETONATE_RADIUS := 14.0
 const DRONE_PRODUCTION_TIME := 25.0
 ## 七阶段：发电厂等级 → 无人机生产时间（Lv1/Lv2/Lv3）
@@ -184,7 +207,7 @@ const DRONE_BLOCKS: Array = [
 	{
 		"type": "goto", "name": "前往",
 		"targets": ["enemy_base", "enemy_lab", "enemy_npc", "enemy_locked"],
-		"target_names": ["敌方基地", "敌方研究所", "敌方 NPC", "当前目标基地"],
+		"target_names": ["敌方基地", "敌方研究所", "敌方 NPC", "最近敌方基地"],
 	},
 	{
 		"type": "wait", "name": "等待",
@@ -207,6 +230,11 @@ const RADAR_GRID := 30
 const RADAR_CELL_WORLD := 10.0
 const RADAR_SCAN_TIME := 5.0
 const RADAR_REVEAL_RADIUS := 3
+## 九阶段：雷达己方标记 code 偏移（避免与敌方 1+p / 100+p / 200+p / 300+p 冲突）
+const RADAR_OWN_ISLAND_CODE := 10
+const RADAR_OWN_BASE_CODE := 110
+const RADAR_OWN_LAB_CODE := 210
+const RADAR_OWN_NPC_CODE := 310
 
 ## “苍穹”防卫（三阶段：基础冷却 15 秒，可研究升级每级 -2 秒；拦截弹需手动装填）
 const SKY_GUARD_RADIUS := 85.0
@@ -233,6 +261,9 @@ const SITE_RADIUS_SKY := 4.0
 const SITE_RADIUS_POWER := 4.5
 const SITE_RADIUS_BALLISTA := 3.0
 const SITE_RADIUS_CAMP := 3.2
+
+## 九阶段：岛屿面积 ×1.5（半径按 √1.5 ≈ 1.2247 放大；形状另由不规则轮廓控制）
+const ISLAND_AREA_SCALE := 1.5
 
 static func resource_ids() -> Array:
 	var ids: Array = []
@@ -300,6 +331,29 @@ static func ballista_elevation_for(distance: float) -> float:
 static func ballista_range_for(elevation_deg: float) -> float:
 	var e: float = deg_to_rad(elevation_deg)
 	return BALLISTA_SHOT_SPEED * BALLISTA_SHOT_SPEED * sin(2.0 * e) / BALLISTA_GRAVITY
+
+
+## 九阶段：弩炮瞄准解算（多目标共用）。返回目标距离/方位/偏差/理论射程/是否命中/建议仰角。
+## aim_bearing 是面板显示角；实际弹道方向 = aim_bearing - 地图固定偏移 aim_offset。
+static func ballista_aim_solution(aim_bearing: float, aim_elevation: float, aim_offset: float, origin: Vector3, target_pos: Vector3) -> Dictionary:
+	var to_target: Vector3 = target_pos - origin
+	var dist := Vector2(to_target.x, to_target.z).length()
+	var target_bearing := rad_to_deg(atan2(to_target.x, to_target.z))
+	var effective_bearing: float = aim_bearing - aim_offset
+	var diff := wrapf(effective_bearing - target_bearing, -180.0, 180.0)
+	var range_now := ballista_range_for(aim_elevation)
+	var apex := pow(BALLISTA_SHOT_SPEED * sin(deg_to_rad(aim_elevation)), 2.0) / (2.0 * BALLISTA_GRAVITY)
+	return {
+		"dist": dist,
+		"target_bearing": target_bearing,
+		"bearing_diff": diff,
+		"effective_bearing": effective_bearing,
+		"range": range_now,
+		"range_diff": range_now - dist,
+		"apex": apex,
+		"hit": absf(diff) <= BALLISTA_HIT_ANGLE_TOL and absf(range_now - dist) <= BALLISTA_HIT_RANGE_TOL,
+		"suggested": ballista_elevation_for(dist),
+	}
 
 
 ## 发电厂等级（0=未研究，1-3）对应的无人机生产时间。

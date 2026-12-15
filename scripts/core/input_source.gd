@@ -128,6 +128,33 @@ func boost_held() -> bool:
 	return Input.get_joy_axis(joy_device, JOY_AXIS_TRIGGER_RIGHT) > 0.4
 
 
+## 九阶段：弩炮瞄准长按输入（持续按住状态，非边沿）。返回 (水平, 垂直)：左/上 = -1，右/下 = +1。
+func aim_hold_vector() -> Vector2i:
+	var side := 0
+	var vert := 0
+	if kind == "keyboard":
+		if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT):
+			side -= 1
+		if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT):
+			side += 1
+		if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP):
+			vert -= 1
+		if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN):
+			vert += 1
+	else:
+		var ax := Input.get_joy_axis(joy_device, JOY_AXIS_LEFT_X)
+		var ay := Input.get_joy_axis(joy_device, JOY_AXIS_LEFT_Y)
+		if Input.is_joy_button_pressed(joy_device, JOY_BUTTON_DPAD_LEFT) or ax < -0.55:
+			side -= 1
+		if Input.is_joy_button_pressed(joy_device, JOY_BUTTON_DPAD_RIGHT) or ax > 0.55:
+			side += 1
+		if Input.is_joy_button_pressed(joy_device, JOY_BUTTON_DPAD_UP) or ay < -0.55:
+			vert -= 1
+		if Input.is_joy_button_pressed(joy_device, JOY_BUTTON_DPAD_DOWN) or ay > 0.55:
+			vert += 1
+	return Vector2i(side, vert)
+
+
 func just(action: String) -> bool:
 	var down := _action_down(action)
 	var prev := bool(_prev.get(action, false))

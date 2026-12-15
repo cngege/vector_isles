@@ -119,46 +119,134 @@ func _update_nav_target() -> void:
 
 # ---------------------------------------------------------------- 视觉
 
+## 竖立纸片多边形（面向 +Z，剪纸小人的正面）：pts 为「图形空间」(x 右, y 上, 脚底 y=0)，
+## z 为层深（越大越靠镜头）。_process 每帧把 _body.position.y 写成 0.55±浮动，
+## 所以这里统一把 y 减去 0.55，脚底才不会陷地 / 飘走。
+func _paper_poly(st: SurfaceTool, pts: PackedVector2Array, z: float, color: Color) -> void:
+	var area := 0.0
+	for i in range(pts.size()):
+		var a: Vector2 = pts[i]
+		var b: Vector2 = pts[(i + 1) % pts.size()]
+		area += a.x * b.y - b.x * a.y
+	var order := pts
+	if area > 0.0:
+		order = pts.duplicate()
+		order.reverse()
+	var n := Vector3(0.0, 0.0, 1.0)
+	for i in range(1, order.size() - 1):
+		var p0: Vector2 = order[0]
+		var p1: Vector2 = order[i]
+		var p2: Vector2 = order[i + 1]
+		MeshKit._tri(st, Vector3(p0.x, p0.y - 0.55, z), Vector3(p1.x, p1.y - 0.55, z), Vector3(p2.x, p2.y - 0.55, z), n, color)
+
+
+## 竖立纸片弧形（整圆 / 半圆 / 扇形）：center 为图形空间圆心，a0→a1 为弧度范围。
+func _paper_arc(st: SurfaceTool, center: Vector2, rx: float, ry: float, a0: float, a1: float, sides: int, z: float, color: Color) -> void:
+	var pts := PackedVector2Array()
+	for i in range(sides + 1):
+		var ang: float = lerpf(a0, a1, float(i) / float(sides))
+		pts.append(center + Vector2(cos(ang) * rx, sin(ang) * ry))
+	_paper_poly(st, pts, z, color)
+
+
 func _build_visual() -> void:
+	var color: Color = owner_state.color if owner_state != null else Color(0.30, 0.62, 0.92)
+	var ink := MeshKit.PAPER_INK
+	var skin := Color(0.96, 0.90, 0.80)   # 浅色纸头
+	var wood := Color(0.62, 0.43, 0.25)   # 木色斧柄
+	var metal := Color(0.68, 0.76, 0.82)  # 纸金属斧头
+
+	# 旋转矩形（手臂 / 斧柄）：c 为中心，hw/hh 为半宽半高，ang 为绕 Z 的倾角
+	var quad := func(c: Vector2, hw: float, hh: float, ang: float) -> PackedVector2Array:
+		var ax := Vector2(cos(ang), sin(ang)) * hw
+		var ay := Vector2(-sin(ang), cos(ang)) * hh
+		return PackedVector2Array([c - ax - ay, c + ax - ay, c + ax + ay, c - ax + ay])
+
+	# 整个纸人 = 1 个合并网格（顶点色平涂 + 纸感材质），1 draw call
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	# 1) 深紫衬底：比彩色纸片略大一圈，垫在最后当剪边
+	_paper_poly(st, PackedVector2Array([Vector2(-0.37, 0.04), Vector2(0.37, 0.04), Vector2(0.31, 0.78), Vector2(-0.31, 0.78)]), -0.05, ink)
+	_paper_arc(st, Vector2(0, 0.98), 0.31, 0.31, 0.0, TAU, 16, -0.05, ink)
+	_paper_poly(st, PackedVector2Array([Vector2(-0.42, 1.02), Vector2(0.42, 1.02), Vector2(0.42, 1.17), Vector2(-0.42, 1.17)]), -0.05, ink)
+	_paper_arc(st, Vector2(0, 1.12), 0.31, 0.25, 0.0, PI, 10, -0.05, ink)
+	_paper_poly(st, quad.call(Vector2(-0.32, 0.52), 0.10, 0.21, deg_to_rad(8.0)), -0.04, ink)
+	_paper_poly(st, quad.call(Vector2(0.33, 0.60), 0.10, 0.21, deg_to_rad(-25.0)), -0.04, ink)
+	_paper_poly(st, quad.call(Vector2(0.41, 0.80), 0.07, 0.44, deg_to_rad(-6.0)), -0.03, ink)
+	_paper_poly(st, PackedVector2Array([Vector2(0.35, 0.99), Vector2(0.34, 1.21), Vector2(0.66, 1.28), Vector2(0.66, 0.94)]), -0.03, ink)
+
+	# 2) 深色纸片脚
+	_paper_poly(st, PackedVector2Array([Vector2(-0.29, 0.0), Vector2(-0.07, 0.0), Vector2(-0.07, 0.14), Vector2(-0.29, 0.14)]), 0.05, ink)
+	_paper_poly(st, PackedVector2Array([Vector2(0.07, 0.0), Vector2(0.29, 0.0), Vector2(0.29, 0.14), Vector2(0.07, 0.14)]), 0.05, ink)
+
+	# 3) 身体：玩家色纸片 + 加深下摆 + 提亮围裙（三层叠纸）
+	_paper_poly(st, PackedVector2Array([Vector2(-0.31, 0.10), Vector2(0.31, 0.10), Vector2(0.25, 0.74), Vector2(-0.25, 0.74)]), 0.0, color)
+	_paper_poly(st, PackedVector2Array([Vector2(-0.31, 0.10), Vector2(0.31, 0.10), Vector2(0.285, 0.36), Vector2(-0.285, 0.36)]), 0.02, color.darkened(0.22))
+	_paper_poly(st, PackedVector2Array([Vector2(-0.16, 0.20), Vector2(0.16, 0.20), Vector2(0.13, 0.62), Vector2(-0.13, 0.62)]), 0.03, color.lightened(0.30))
+
+	# 4) 手臂（玩家色加深）+ 浅色小手
+	_paper_poly(st, quad.call(Vector2(-0.32, 0.52), 0.065, 0.17, deg_to_rad(8.0)), 0.02, color.darkened(0.12))
+	_paper_poly(st, quad.call(Vector2(0.33, 0.60), 0.065, 0.17, deg_to_rad(-25.0)), 0.02, color.darkened(0.12))
+	_paper_arc(st, Vector2(-0.35, 0.34), 0.065, 0.065, 0.0, TAU, 8, 0.04, skin)
+
+	# 5) 头：浅色圆纸片 + 深紫小眼睛
+	_paper_arc(st, Vector2(0, 0.98), 0.25, 0.25, 0.0, TAU, 16, 0.03, skin)
+	_paper_arc(st, Vector2(-0.09, 0.95), 0.035, 0.045, 0.0, TAU, 6, 0.06, ink)
+	_paper_arc(st, Vector2(0.09, 0.95), 0.035, 0.045, 0.0, TAU, 6, 0.06, ink)
+
+	# 6) 帽子：玩家色加深帽檐 + 半圆帽顶
+	_paper_poly(st, PackedVector2Array([Vector2(-0.37, 1.05), Vector2(0.37, 1.05), Vector2(0.37, 1.14), Vector2(-0.37, 1.14)]), 0.07, color.darkened(0.32))
+	_paper_arc(st, Vector2(0, 1.11), 0.25, 0.20, 0.0, PI, 10, 0.06, color.darkened(0.12))
+
+	# 7) 工具：木色斧柄 + 纸金属斧头（右手握着，握手的纸片压在斧柄前）
+	_paper_poly(st, quad.call(Vector2(0.41, 0.80), 0.035, 0.42, deg_to_rad(-6.0)), 0.08, wood)
+	_paper_poly(st, PackedVector2Array([Vector2(0.38, 1.03), Vector2(0.37, 1.18), Vector2(0.62, 1.24), Vector2(0.62, 0.98)]), 0.09, metal)
+	_paper_arc(st, Vector2(0.40, 0.46), 0.065, 0.065, 0.0, TAU, 8, 0.10, skin)
+
 	var body := MeshInstance3D.new()
-	var capsule := CapsuleMesh.new()
-	capsule.radius = 0.3
-	capsule.height = 0.9
-	body.mesh = capsule
-	body.material_override = MeshKit.material(owner_state.color, 0.0, 0.6)
+	body.name = "Body"
+	body.mesh = st.commit()
+	body.material_override = MeshKit.paper_vertex_material()
 	body.position = Vector3(0, 0.55, 0)
 	add_child(body)
 	_body = body
 
-	var head := MeshInstance3D.new()
-	var sphere := SphereMesh.new()
-	sphere.radius = 0.2
-	sphere.height = 0.4
-	head.mesh = sphere
-	head.material_override = MeshKit.material(Color(0.98, 0.86, 0.68))
-	head.position = Vector3(0, 1.15, 0)
-	add_child(head)
-
-	# 头顶小标记，便于多人同屏时区分多个 NPC
+	# 头顶小标记，便于多人同屏时区分多个 NPC（不随身体浮动）
 	var marker := MeshInstance3D.new()
+	marker.name = "Marker"
 	var cone := CylinderMesh.new()
-	cone.top_radius = 0.0
-	cone.bottom_radius = 0.22
-	cone.height = 0.35
-	cone.radial_segments = 6
+	cone.top_radius = 0.17
+	cone.bottom_radius = 0.0
+	cone.height = 0.28
+	cone.radial_segments = 4
+	cone.rings = 1
 	marker.mesh = cone
-	marker.material_override = MeshKit.emissive(owner_state.color, 0.8)
-	marker.position = Vector3(0, 1.55, 0)
+	marker.material_override = MeshKit.emissive(color, 0.8)
+	marker.position = Vector3(0, 1.60, 0)
 	add_child(marker)
 
-	var tool := MeshInstance3D.new()
-	var box := BoxMesh.new()
-	box.size = Vector3(0.1, 0.45, 0.1)
-	tool.mesh = box
-	tool.material_override = MeshKit.material(Color(0.45, 0.32, 0.18))
-	tool.position = Vector3(0.32, 0.8, 0)
-	tool.rotation_degrees = Vector3(0, 0, -25)
-	add_child(tool)
+	# 脚下深紫纸影：贴地薄圆片，不随身体浮动
+	var shadow := MeshInstance3D.new()
+	shadow.name = "Shadow"
+	var disc := CylinderMesh.new()
+	disc.top_radius = 0.44
+	disc.bottom_radius = 0.44
+	disc.height = 0.01
+	disc.radial_segments = 20
+	disc.rings = 1
+	shadow.mesh = disc
+	var shadow_mat := StandardMaterial3D.new()
+	shadow_mat.albedo_color = Color(ink, 0.28)
+	shadow_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	shadow_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	shadow_mat.roughness = 1.0
+	shadow_mat.metallic = 0.0
+	shadow_mat.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
+	shadow.material_override = shadow_mat
+	shadow.position = Vector3(0, 0.04, 0)
+	shadow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(shadow)
 
 
 # ---------------------------------------------------------------- 每帧
@@ -283,6 +371,10 @@ func _tick_gather(delta: float) -> void:
 	var got: int = target_node.consume(GameConst.TRIP_AMOUNT)
 	if got > 0 and owner_state:
 		owner_state.add_resource_by_index(target_node.res_type, got)
+		# 九阶段：在对应资源建筑（林场/矿场）上方飘字
+		if game != null and game.has_method("spawn_resource_gain"):
+			var res_id := String(GameConst.RESOURCES[target_node.res_type]["id"])
+			game.spawn_resource_gain(owner_state.index, {res_id: got})
 	if target_node.depleted:
 		_find_next(target_node.res_type)
 	else:
@@ -306,6 +398,7 @@ func _tick_mine(delta: float) -> void:
 		return
 	# 进入矿场内部期间同时采集所有矿脉类型（铁、铜，以及未来新增矿物）
 	var gained := 0
+	var gains: Dictionary = {}
 	if island != null and owner_state != null:
 		for node in island.resource_nodes:
 			if not is_instance_valid(node) or not node.subsurface or not node.is_harvestable():
@@ -314,10 +407,15 @@ func _tick_mine(delta: float) -> void:
 			if got > 0:
 				owner_state.add_resource_by_index(node.res_type, got)
 				gained += got
+				var res_id := String(GameConst.RESOURCES[node.res_type]["id"])
+				gains[res_id] = int(gains.get(res_id, 0)) + got
 	if gained <= 0:
 		_exit_mine()
 		_find_next(-1)
 		return
+	# 九阶段：矿场上方飘字（铁+4 铜+4 等）
+	if game != null and game.has_method("spawn_resource_gain"):
+		game.spawn_resource_gain(owner_state.index, gains)
 	# 结束本次内部采集，回到矿场入口短暂现身
 	_exit_mine()
 	state = State.MINE_EXIT

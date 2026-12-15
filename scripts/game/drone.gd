@@ -9,7 +9,11 @@ var game: Node = null
 var state: PlayerState = null
 var controller := ""          # auto / remote / programmable
 var mode := "auto"            # auto / remote
-var has_bomb := false
+## 九阶段：挂载的航弹数量（默认 0–1；研究多弹挂架后 0–2）。每枚 60 伤害。
+var bombs := 0
+var has_bomb: bool:
+	get:
+		return bombs > 0
 var lost := false
 var alive := true
 
@@ -31,11 +35,11 @@ var _rotor: Node3D = null
 var boost := false
 
 
-func setup(p_game: Node, p_state: PlayerState, p_controller: String, p_has_bomb: bool, p_lost: bool, p_target_index: int, p_from: Vector3, p_target_point: Vector3) -> void:
+func setup(p_game: Node, p_state: PlayerState, p_controller: String, p_bombs: int, p_lost: bool, p_target_index: int, p_from: Vector3, p_target_point: Vector3) -> void:
 	game = p_game
 	state = p_state
 	controller = p_controller
-	has_bomb = p_has_bomb
+	bombs = p_bombs
 	lost = p_lost
 	target_index = p_target_index
 	target_point = p_target_point
@@ -81,7 +85,14 @@ func _build_visual() -> void:
 		disc.material_override = MeshKit.emissive(Color(0.6, 0.75, 0.95), 0.6)
 	if has_bomb:
 		MeshKit.box(body, Vector3(0.6, 0.6, 1.2), Vector3(0, -0.5, 0), Color(0.9, 0.35, 0.2))
-		MeshKit.label3d(body, "航弹", Vector3(0, -1.2, 0), Color(1, 0.5, 0.3), 40)
+		MeshKit.label3d(body, "航弹" if bombs <= 1 else "航弹×%d" % bombs, Vector3(0, -1.2, 0), Color(1, 0.5, 0.3), 40)
+
+
+## 九阶段：当前飞控的存活时间——手动远控 +50%（36 秒），自动/编程保持 24 秒。
+func max_lifetime() -> float:
+	if mode == "remote":
+		return GameConst.DRONE_MAX_LIFETIME * GameConst.DRONE_REMOTE_LIFETIME_MULT
+	return GameConst.DRONE_MAX_LIFETIME
 
 
 func steer(dir: Vector2) -> void:
@@ -120,7 +131,7 @@ func _step_programmable(delta: float) -> void:
 	program_runner.tick(delta)
 	if not alive:
 		return
-	if elapsed >= GameConst.DRONE_MAX_LIFETIME:
+	if elapsed >= max_lifetime():
 		finish_program()
 		return
 	if has_program_target:
@@ -166,13 +177,10 @@ func _step_remote(delta: float) -> void:
 			cur_angle += step_angle
 			heading = Vector3(sin(cur_angle), 0.0, cos(cur_angle))
 	_move(delta, GameConst.DRONE_BOOST_MULT if boost else 1.0)
-	if elapsed >= GameConst.DRONE_MAX_LIFETIME:
+	# 九阶段：手动远控存活时间 +50%（36 秒）；不再在敌方建筑上方自动投弹，必须手动投掷。
+	if elapsed >= max_lifetime():
 		_finish()
 		return
-	var facility: Dictionary = game.find_enemy_facility(state.index, global_position, GameConst.DRONE_CONTACT_DIST)
-	if not facility.is_empty():
-		game.on_remote_drone_contact(self, facility)
-		_finish()
 
 
 func _step_auto(delta: float) -> void:
@@ -187,7 +195,7 @@ func _step_auto(delta: float) -> void:
 		game.on_auto_drone_arrived(self)
 		_finish()
 		return
-	if elapsed >= GameConst.DRONE_MAX_LIFETIME:
+	if elapsed >= max_lifetime():
 		game.on_drone_lost_over_sea(self)
 		_finish()
 
@@ -215,7 +223,8 @@ func take_down() -> void:
 	finished.emit(self)
 
 
-## 30×30 雷达扫描：0 海面；1+p 岛屿；100+p 基地；200+p 研究所；300+p NPC。
+## 30×30 雷达扫描：0 海面；1+p 敌方岛屿；100+p 敌方基地；200+p 敌方研究所；300+p 敌方 NPC；
+## 九阶段己方特殊标记：10+p 己方岛屿；110+p 己方基地；210+p 己方研究所；310+p 己方 NPC。
 func scan_grid() -> Array:
 	var n := GameConst.RADAR_GRID
 	var cells: Array = []
@@ -227,7 +236,10 @@ func scan_grid() -> Array:
 	var cell_world := GameConst.RADAR_CELL_WORLD
 	var time_factor: float = clampf(elapsed / GameConst.RADAR_SCAN_TIME, 0.0, 1.0)
 	for p in game.players:
-		if p == state or p.island == null:
+		if p.island == null:
+			continue
+		var is_own: bool = p.index == state.index
+		if not is_own and not p.alive:
 			continue
 		var center: Vector3 = p.island.global_position
 		var d: float = Vector2(center.x - global_position.x, center.z - global_position.z).length()
@@ -238,15 +250,19 @@ func scan_grid() -> Array:
 		# 超出雷达窗口的岛屿在边缘显示方向像素（保证开局也能看到各岛位置）
 		gx = clampi(gx, 0, n - 1)
 		gy = clampi(gy, 0, n - 1)
-		_paint_disc(cells, gx, gy, r_cells, 1 + p.index)
-		if r_cells >= GameConst.RADAR_REVEAL_RADIUS:
-			_paint(cells, gx, gy, 100 + p.index)
+		var code_island: int = (GameConst.RADAR_OWN_ISLAND_CODE + p.index) if is_own else (1 + p.index)
+		var code_base: int = (GameConst.RADAR_OWN_BASE_CODE + p.index) if is_own else (100 + p.index)
+		var code_lab: int = (GameConst.RADAR_OWN_LAB_CODE + p.index) if is_own else (200 + p.index)
+		var code_npc: int = (GameConst.RADAR_OWN_NPC_CODE + p.index) if is_own else (300 + p.index)
+		_paint_disc(cells, gx, gy, r_cells, code_island)
+		if is_own or r_cells >= GameConst.RADAR_REVEAL_RADIUS:
+			_paint(cells, gx, gy, code_base)
 			if p.lab_alive:
 				var lab_world: Vector3 = center + GameConst.LAB_OFFSET
-				_paint_world(cells, lab_world, 200 + p.index)
+				_paint_world(cells, lab_world, code_lab)
 			for w in p.workers:
 				if is_instance_valid(w) and w.visible:
-					_paint_world(cells, w.global_position, 300 + p.index)
+					_paint_world(cells, w.global_position, code_npc)
 	return cells
 
 

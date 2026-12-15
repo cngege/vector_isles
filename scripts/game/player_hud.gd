@@ -28,6 +28,7 @@ var _aim_preview: Control = null
 var _radar_panel: Control = null
 var _radar_view: RadarView = null
 var _radar_title: Label = null
+var _radar_legend: Label = null
 var _radar_hint: Label = null
 var _radar_drone: Drone = null
 
@@ -99,6 +100,15 @@ class RadarView:
 		draw_rect(Rect2(Vector2(ox, oy), Vector2(s, s)), Color(0.486275, 0.603922, 0.584314, 0.95), false, 2.0)
 
 	func _code_color(code: int) -> Color:
+		# 九阶段：己方标记用特殊薄荷绿系（与敌方玩家色明显区分）
+		if code >= GameConst.RADAR_OWN_ISLAND_CODE and code < GameConst.RADAR_OWN_ISLAND_CODE + 10:
+			return Color(0.36, 0.98, 0.68)
+		if code >= GameConst.RADAR_OWN_BASE_CODE and code < GameConst.RADAR_OWN_BASE_CODE + 10:
+			return Color(0.80, 1.0, 0.88)
+		if code >= GameConst.RADAR_OWN_LAB_CODE and code < GameConst.RADAR_OWN_LAB_CODE + 10:
+			return Color(0.55, 1.0, 0.92)
+		if code >= GameConst.RADAR_OWN_NPC_CODE and code < GameConst.RADAR_OWN_NPC_CODE + 10:
+			return Color(1.0, 0.96, 0.68)
 		if code < 10:
 			return GameConst.player_color(code - 1)
 		if code < 200:
@@ -127,7 +137,7 @@ class AimPreview:
 		var side_top: float = top_h + 6.0
 		var ground: float = s.y - 16.0
 		var side_plot_top: float = side_top + 8.0
-		# ---- 俯视图：水平方位偏差可视化 ----
+		# ---- 俯视图：多目标相对方位/距离 + 当前瞄准方向与容差扇形 ----
 		draw_rect(Rect2(Vector2(0, 0), Vector2(s.x, top_h)), Color(0.12, 0.118, 0.17, 0.95))
 		if hud == null:
 			return
@@ -135,64 +145,75 @@ class AimPreview:
 		if plot.is_empty():
 			draw_string(font, Vector2(32.0, top_h - 18.0), "no target", HORIZONTAL_ALIGNMENT_LEFT, -1.0, 13, Color(0.85, 0.6, 0.35))
 			return
+		var targets: Array = plot.get("targets", [])
 		var dist: float = float(plot["dist"])
 		var range_now: float = float(plot["range"])
 		var apex: float = maxf(float(plot["apex"]), 1.0)
 		var bearing_diff: float = float(plot["bearing_diff"])
 		var hit: bool = bool(plot["hit"])
+		var effective_bearing: float = float(plot.get("effective_bearing", 0.0))
 		var cx: float = s.x * 0.5
 		var cy: float = top_h * 0.80
-		var top_scale: float = minf(s.x * 0.42, top_h * 0.72) / maxf(maxf(dist, range_now) * 1.15, 1.0)
+		var max_dist: float = maxf(dist, range_now)
+		for t in targets:
+			max_dist = maxf(max_dist, float(t["dist"]))
+		var top_scale: float = minf(s.x * 0.42, top_h * 0.72) / maxf(max_dist * 1.15, 1.0)
 		var tol_rad: float = deg_to_rad(GameConst.BALLISTA_HIT_ANGLE_TOL)
-		var diff_rad: float = deg_to_rad(bearing_diff)
-		var max_len: float = maxf(dist, range_now) * top_scale * 1.15
-		# 目标方向固定朝上；瞄准方向按水平偏差旋转；中间为 ±容差锥
+		var aim_rad: float = deg_to_rad(effective_bearing)
+		var max_len: float = maxf(max_dist, range_now) * top_scale * 1.15
+		var aim_dir := Vector2(sin(aim_rad), -cos(aim_rad))
+		# 容差扇形：围绕当前实际瞄准方向 ±BALLISTA_HIT_ANGLE_TOL
 		var wedge := PackedVector2Array([Vector2(cx, cy)])
 		for k in range(11):
-			var a: float = -PI * 0.5 - tol_rad + 2.0 * tol_rad * float(k) / 10.0
-			wedge.append(Vector2(cx + cos(a) * max_len, cy + sin(a) * max_len))
+			var a: float = aim_rad - tol_rad + 2.0 * tol_rad * float(k) / 10.0
+			wedge.append(Vector2(cx + sin(a) * max_len, cy - cos(a) * max_len))
 		draw_colored_polygon(wedge, Color(0.3, 1.0, 0.5, 0.10))
-		var target_point := Vector2(cx, cy - dist * top_scale)
-		draw_line(Vector2(cx, cy - max_len), Vector2(cx, cy), Color(1.0, 0.62, 0.35, 0.45), 1.0)
-		draw_circle(target_point, 5.0, Color(1.0, 0.62, 0.35))
-		var aim_dir := Vector2(sin(diff_rad), -cos(diff_rad))
 		var land_point := Vector2(cx, cy) + aim_dir * range_now * top_scale
 		draw_line(Vector2(cx, cy), land_point, Color(0.4, 0.9, 1.0, 0.95), 2.0)
-		draw_line(Vector2(cx, cy), Vector2(cx, cy - range_now * top_scale), Color(0.5, 0.8, 1.0, 0.35), 1.0)
 		draw_circle(land_point, 4.5, Color(0.4, 0.9, 1.0))
+		# 多个瞄准单位：每个存活敌人一个标记（橙=未命中 / 绿=可命中）
+		for t in targets:
+			var b: float = deg_to_rad(float(t["target_bearing"]))
+			var d: float = float(t["dist"])
+			var tp := Vector2(cx + sin(b) * d * top_scale, cy - cos(b) * d * top_scale)
+			var t_hit: bool = bool(t["hit"])
+			var t_col: Color = Color(0.45, 1.0, 0.6) if t_hit else Color(1.0, 0.62, 0.35)
+			draw_line(Vector2(cx, cy), tp, Color(t_col.r, t_col.g, t_col.b, 0.35), 1.0)
+			draw_circle(tp, 5.5, t_col)
+			if t_hit:
+				draw_arc(tp, 9.0, 0.0, TAU, 18, Color(0.45, 1.0, 0.6, 0.95), 1.5)
+			draw_string(font, tp + Vector2(8.0, -4.0), String(t.get("name", "")), HORIZONTAL_ALIGNMENT_LEFT, -1.0, 10, t_col)
 		draw_circle(Vector2(cx, cy), 3.0, Color(0.9, 0.95, 1.0))
-		var arc_r: float = minf(max_len * 0.55, minf(s.x, top_h) * 0.32)
-		if absf(diff_rad) > 0.001:
-			var a0: float = -PI * 0.5
-			var a1: float = a0 + diff_rad
-			draw_arc(Vector2(cx, cy), arc_r, minf(a0, a1), maxf(a0, a1), 18, Color(1.0, 0.75, 0.5, 0.9), 1.5)
-			draw_line(Vector2(cx, cy), Vector2(cx + sin(diff_rad) * arc_r, cy - cos(diff_rad) * arc_r), Color(1.0, 0.75, 0.5, 0.9), 1.2)
 		draw_string(font, Vector2(10.0, 16.0), "TOP VIEW", HORIZONTAL_ALIGNMENT_LEFT, -1.0, 11, Color(0.6, 0.78, 0.9, 0.9))
 		draw_string(font, Vector2(10.0, 32.0), "bearing %d deg" % int(round(bearing_diff)), HORIZONTAL_ALIGNMENT_LEFT, -1.0, 12, Color(1.0, 0.78, 0.45))
-		draw_string(font, Vector2(s.x - 96.0, 16.0), "dist %d" % int(round(dist)), HORIZONTAL_ALIGNMENT_LEFT, -1.0, 11, Color(0.75, 0.85, 0.95))
+		draw_string(font, Vector2(s.x - 104.0, 16.0), "targets %d" % targets.size(), HORIZONTAL_ALIGNMENT_LEFT, -1.0, 11, Color(0.75, 0.85, 0.95))
 		draw_line(Vector2(0, top_h), Vector2(s.x, top_h), Color(0.4, 0.55, 0.7, 0.7), 1.0)
-		# ---- 侧视图：高度与射程 ----
+		# ---- 侧视图：高度与射程（所有目标距离标记 + 当前主目标射程带）----
 		var left: float = 32.0
 		var right: float = s.x - 16.0
 		draw_line(Vector2(left, ground), Vector2(right, ground), Color(0.55, 0.72, 0.85, 0.9), 1.5)
 		for k in range(1, 5):
 			var gx: float = left + (right - left) * float(k) / 5.0
 			draw_line(Vector2(gx, ground - 3.0), Vector2(gx, ground + 3.0), Color(0.5, 0.65, 0.8, 0.5), 1.0)
-		var max_x: float = maxf(dist, range_now) * 1.15 + 12.0
+		var max_x: float = maxf(max_dist, range_now) * 1.15 + 12.0
 		var map_x := func(v: float) -> float:
 			return left + clampf(v / max_x, 0.0, 1.0) * (right - left)
 		var band_l: float = map_x.call(clampf(dist - GameConst.BALLISTA_HIT_RANGE_TOL, 0.0, max_x))
 		var band_r: float = map_x.call(clampf(dist + GameConst.BALLISTA_HIT_RANGE_TOL, 0.0, max_x))
 		draw_rect(Rect2(Vector2(band_l, side_plot_top), Vector2(maxf(2.0, band_r - band_l), ground - side_plot_top)), Color(0.3, 1.0, 0.5, 0.10))
-		var tx: float = map_x.call(dist)
-		draw_dashed_line(Vector2(tx, side_plot_top), Vector2(tx, ground), Color(1.0, 0.62, 0.35, 0.95), 1.5, 5.0)
-		draw_circle(Vector2(tx, ground - 4.0), 4.0, Color(1.0, 0.62, 0.35))
+		for t in targets:
+			var td: float = float(t["dist"])
+			var ttx: float = map_x.call(td)
+			var t_hit2: bool = bool(t["hit"])
+			var tc: Color = Color(0.45, 1.0, 0.6) if t_hit2 else Color(1.0, 0.62, 0.35)
+			draw_dashed_line(Vector2(ttx, side_plot_top), Vector2(ttx, ground), Color(tc.r, tc.g, tc.b, 0.95), 1.5, 5.0)
+			draw_circle(Vector2(ttx, ground - 4.0), 4.0, tc)
 		var col: Color = Color(0.62, 0.98, 0.78) if hit else Color(0.58, 0.82, 0.95)
 		var pts := PackedVector2Array()
 		for k in range(40):
-			var t: float = float(k) / 39.0
-			var x: float = t * range_now
-			var h: float = 4.0 * apex * t * (1.0 - t)
+			var t2: float = float(k) / 39.0
+			var x: float = t2 * range_now
+			var h: float = 4.0 * apex * t2 * (1.0 - t2)
 			var py: float = ground - (h / apex) * maxf(ground - side_plot_top - 10.0, 8.0)
 			pts.append(Vector2(map_x.call(x), py))
 		if pts.size() > 1:
@@ -203,9 +224,10 @@ class AimPreview:
 		draw_string(font, Vector2(left, s.y - 3.0), "0", HORIZONTAL_ALIGNMENT_LEFT, -1.0, 10, Color(0.7, 0.8, 0.9, 0.8))
 		draw_string(font, Vector2(right - 44.0, s.y - 3.0), "%d m" % int(round(max_x)), HORIZONTAL_ALIGNMENT_LEFT, -1.0, 10, Color(0.7, 0.8, 0.9, 0.8))
 		if hit:
-			var c: Vector2 = Vector2(tx, ground - 18.0)
-			draw_line(c + Vector2(-6, 0), c + Vector2(-1, 6), Color(0.4, 1, 0.5), 2.0)
-			draw_line(c + Vector2(-1, 6), c + Vector2(8, -7), Color(0.4, 1, 0.5), 2.0)
+			var tx2: float = map_x.call(dist)
+			var c2: Vector2 = Vector2(tx2, ground - 18.0)
+			draw_line(c2 + Vector2(-6, 0), c2 + Vector2(-1, 6), Color(0.4, 1, 0.5), 2.0)
+			draw_line(c2 + Vector2(-1, 6), c2 + Vector2(8, -7), Color(0.4, 1, 0.5), 2.0)
 
 
 func setup(p_state: PlayerState, p_index: int) -> void:
@@ -434,6 +456,14 @@ func _build_radar() -> void:
 	_radar_title.add_theme_font_size_override("font_size", 16)
 	_radar_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	vb.add_child(_radar_title)
+	# 九阶段：雷达图例（己方薄荷绿 / 敌方玩家色 / 亮块=设施）
+	_radar_legend = Label.new()
+	_radar_legend.text = "薄荷绿=己方岛/设施 · 玩家色=敌岛 · 亮块=基地/研究所/NPC"
+	_radar_legend.add_theme_font_size_override("font_size", 10)
+	_radar_legend.add_theme_color_override("font_color", Color(0.72, 0.92, 0.82, 0.95))
+	_radar_legend.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_radar_legend.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	vb.add_child(_radar_legend)
 	_radar_view = RadarView.new()
 	_radar_view.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_radar_view.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -644,53 +674,82 @@ func _row_text(mode: String, i: int) -> String:
 
 
 func _aim_row_text(i: int) -> String:
-	var target := _current_target()
 	var plot := aim_plot_data()
 	if plot.is_empty():
 		if i == 2:
-			return "目标：未选择（%s 切换）" % key_name("cycle")
+			return "瞄准目标：无（没有存活的敌方）"
 		if i == 3:
 			return "无法瞄准目标"
+	var targets: Array = plot.get("targets", [])
 	var dist: float = float(plot.get("dist", 0.0))
-	var target_bearing: float = float(plot.get("target_bearing", 0.0))
-	var bearing_diff: float = float(plot.get("bearing_diff", 0.0))
 	var range_now: float = float(plot.get("range", 0.0))
 	match i:
 		0:
-			return "水平方位：%d°" % int(round(state.aim_bearing))
+			return "水平方位：%d°（长按方向键快速调整）" % int(round(state.aim_bearing))
 		1:
 			return "垂直仰角：%d°（理论射程 %d）  每箭 %s" % [int(round(state.aim_elevation)), int(round(range_now)), state.cost_text(GameConst.BALLISTA_BOLT_COST)]
 		2:
-			return "目标：%s   距离 %d   目标方位 %d°   偏差 %d°" % [target.display_name, int(round(dist)), int(round(target_bearing)), int(round(bearing_diff))]
+			var parts: Array = []
+			for t in targets:
+				var mark := " ✔" if bool(t.get("hit", false)) else ""
+				parts.append("%s 距%d 方位%d° 偏差%d°%s" % [String(t.get("name", "")), int(round(float(t["dist"]))), int(round(float(t["target_bearing"]))), int(round(float(t["bearing_diff"]))), mark])
+			return "瞄准目标（%d 个）：%s" % [targets.size(), "；".join(parts)]
 		_:
 			var suggested: float = float(plot.get("suggested", 45.0))
 			var ok: bool = bool(plot.get("hit", false))
-			return "建议仰角 %d°（射程偏差 %d，容差 ±%d）%s" % [int(round(suggested)), int(round(range_now - dist)), GameConst.BALLISTA_HIT_RANGE_TOL, "  ✔ 可命中" if ok else ""]
+			var hits: int = int(plot.get("hit_count", 0))
+			return "建议仰角 %d°（射程偏差 %d，容差 ±%d）%s" % [int(round(suggested)), int(round(range_now - dist)), GameConst.BALLISTA_HIT_RANGE_TOL, ("  ✔ 可命中 %d 个目标" % hits) if ok else ""]
 
 
-## 供瞄准面板与弹道预览共享的瞄准数据。
+## 供瞄准面板与弹道预览共享的瞄准数据（九阶段：多目标解算，targets 数组包含每个存活敌人）。
 func aim_plot_data() -> Dictionary:
-	var target := _current_target()
-	if target == null or state == null or state.island == null or state.island.base_node == null:
+	if state == null or state.island == null or state.island.base_node == null:
 		return {}
-	var ballista_pos := _ballista_origin()
-	var to_target: Vector3 = target.island.base_node.global_position - ballista_pos
-	var dist := Vector2(to_target.x, to_target.z).length()
-	var target_bearing := rad_to_deg(atan2(to_target.x, to_target.z))
-	# 显示实际弹道方向（瞄准角扣除地图固定装订偏移），因此“可命中”时预览线会正对目标。
+	var solutions: Array = []
+	if game != null and game.has_method("ballista_solutions"):
+		solutions = game.ballista_solutions(index)
+	if solutions.is_empty():
+		return {}
 	var effective_bearing: float = state.aim_bearing - state.ballista_aim_offset
-	var diff := wrapf(effective_bearing - target_bearing, -180.0, 180.0)
 	var range_now := GameConst.ballista_range_for(state.aim_elevation)
 	var apex := pow(GameConst.BALLISTA_SHOT_SPEED * sin(deg_to_rad(state.aim_elevation)), 2.0) / (2.0 * GameConst.BALLISTA_GRAVITY)
-	var hit := absf(diff) <= GameConst.BALLISTA_HIT_ANGLE_TOL and absf(range_now - dist) <= GameConst.BALLISTA_HIT_RANGE_TOL
+	var targets: Array = []
+	var ref: Dictionary = {}
+	var best_hit: Dictionary = {}
+	var hit_count := 0
+	for sol in solutions:
+		var t: Dictionary = {
+			"index": int(sol["index"]),
+			"name": String(sol["name"]),
+			"dist": float(sol["dist"]),
+			"target_bearing": float(sol["target_bearing"]),
+			"bearing_diff": float(sol["bearing_diff"]),
+			"range_diff": float(sol["range_diff"]),
+			"hit": bool(sol["hit"]),
+			"suggested": float(sol["suggested"]),
+		}
+		targets.append(t)
+		var d: float = absf(float(t["bearing_diff"]))
+		if ref.is_empty() or d < absf(float(ref["bearing_diff"])):
+			ref = t
+		if bool(t["hit"]):
+			hit_count += 1
+			if best_hit.is_empty() or d < absf(float(best_hit["bearing_diff"])):
+				best_hit = t
+	var primary: Dictionary = best_hit if not best_hit.is_empty() else ref
 	return {
-		"dist": dist,
-		"target_bearing": target_bearing,
-		"bearing_diff": diff,
+		"dist": float(primary["dist"]),
+		"target_bearing": float(primary["target_bearing"]),
+		"bearing_diff": float(primary["bearing_diff"]),
+		"effective_bearing": effective_bearing,
 		"range": range_now,
+		"range_diff": range_now - float(primary["dist"]),
 		"apex": apex,
-		"hit": hit,
-		"suggested": GameConst.ballista_elevation_for(dist),
+		"hit": not best_hit.is_empty(),
+		"hit_count": hit_count,
+		"suggested": float(primary["suggested"]),
+		"targets": targets,
+		"primary_index": int(primary["index"]),
 	}
 
 
@@ -705,8 +764,6 @@ func key_name(action: String) -> String:
 			return "Backspace" if kb else "B"
 		"nav":
 			return "W/S" if kb else "十字键"
-		"cycle":
-			return "E" if kb else "Y"
 		"fire":
 			return "F" if kb else "X"
 		"boost":
@@ -724,12 +781,6 @@ func key_name(action: String) -> String:
 		"detonate":
 			return "F" if kb else "X"
 	return ""
-
-
-func _current_target() -> PlayerState:
-	if game == null or state.target_index < 0 or state.target_index >= game.players.size():
-		return null
-	return game.players[state.target_index]
 
 
 func _ballista_origin() -> Vector3:
@@ -830,21 +881,19 @@ func _resources_row_text(i: int) -> String:
 				return "弩炮：未建造"
 			return "弩炮：Lv.%d（伤害 %d） · 装填 %s" % [state.ballista_level, state.ballista_damage(), cd_text]
 		3:
-			return "目标：%s" % (state.target_display if state.target_display != "" else "未选择（%s 切换）" % key_name("cycle"))
-		4:
 			return "NPC：%s · 下一名 %d 秒" % [state.npc_line(), ceili(state.npc_spawn_timer)]
-		5:
+		4:
 			if not state.tech_done("sky_guard"):
 				return "苍穹：未研究"
 			if not state.tech_done("power_plant"):
 				return "苍穹：%s（无发电厂，不工作）" % state.aa_ammo_line()
 			return "苍穹：%s · 冷却 %.0f 秒" % [state.aa_ammo_line(), state.aa_cooldown_max()]
-		6:
+		5:
 			var pp := "发电厂：未研究"
 			if state.power_plant_level > 0:
 				pp = "发电厂：Lv.%d（无人机生产 %.0f 秒）" % [state.power_plant_level, GameConst.drone_production_time_for_power(state.power_plant_level)]
 			return pp
-		7:
+		6:
 			if state.drone != null and is_instance_valid(state.drone):
 				return "无人机：执行中（%s）" % _controller_label(state.drone.controller)
 			if state.drone_production_timer > 0.0:
@@ -855,10 +904,11 @@ func _resources_row_text(i: int) -> String:
 				return "无人机：已生产，待挂弹/发射"
 			return "无人机：未生产"
 		_:
+			var slots: int = state.bomb_slots()
 			if state.drone_has_bomb:
-				return "挂载：航弹已挂载（伤害 %d）" % GameConst.DRONE_BOMB_DAMAGE
+				return "挂载：航弹 %d/%d 枚（每枚 %d 伤害，合计 %d）" % [state.drone_bombs, slots, GameConst.DRONE_BOMB_DAMAGE, state.drone_bombs * GameConst.DRONE_BOMB_DAMAGE]
 			if state.drone_ready:
-				return "挂载：未挂载航弹"
+				return "挂载：未挂载航弹（槽位 0/%d，每枚 %d 伤害）" % [slots, GameConst.DRONE_BOMB_DAMAGE]
 			return "无人机飞控：%s" % _controller_label(state.drone_controller)
 
 
@@ -903,9 +953,12 @@ func _ops_row_text(i: int) -> String:
 				return "挂载航弹：需研究「无人机航弹」"
 			if not state.drone_ready:
 				return "挂载航弹：请先生产无人机主体"
-			if state.drone_has_bomb:
-				return "挂载航弹：已挂载（命中造成 %d 伤害）" % GameConst.DRONE_BOMB_DAMAGE
-			return "挂载航弹：[%s]" % state.cost_text(GameConst.DRONE_BOMB_COST)
+			var slots: int = state.bomb_slots()
+			if state.drone_bombs >= slots:
+				if slots < GameConst.DRONE_BOMB_SLOTS_DUAL and not state.tech_done("drone_bomb_slot"):
+					return "挂载航弹：槽位已满 %d/%d（研究「无人机多弹挂架」可挂 2 枚）" % [state.drone_bombs, slots]
+				return "挂载航弹：槽位已满 %d/%d（每枚 %d 伤害）" % [state.drone_bombs, slots, GameConst.DRONE_BOMB_DAMAGE]
+			return "挂载航弹：[%s]  槽位 %d/%d（每枚 %d 伤害）" % [state.cost_text(GameConst.DRONE_BOMB_COST), state.drone_bombs, slots, GameConst.DRONE_BOMB_DAMAGE]
 		3:
 			var avail := state.available_controllers()
 			if avail.is_empty():
@@ -929,8 +982,8 @@ func _ops_row_text(i: int) -> String:
 			if state.drone_controller == "":
 				return "发射无人机：请先选择飞控模块"
 			if state.drone_controller == "programmable":
-				return "发射编程无人机（%d 块积木 · 循环 %d 次）" % [program_blocks().size(), program_object().repeat]
-			return "发射无人机：准备就绪（%s 发射）" % key_name("confirm")
+				return "发射编程无人机（%d 块积木 · 循环 %d 次 · 航弹 %d 枚）" % [program_blocks().size(), program_object().repeat, state.drone_bombs]
+			return "发射无人机：准备就绪（%s 发射 · 航弹 %d 枚）" % [key_name("confirm"), state.drone_bombs]
 		5:
 			if not state.tech_done("sky_guard"):
 				return "装填拦截弹：需研究「苍穹」防卫系统"
@@ -976,7 +1029,7 @@ func _update_radar(delta: float) -> void:
 	_radar_view.time += delta
 	_radar_view.set_cells(_radar_drone.scan_grid())
 	var kb := state.kind == "keyboard"
-	_radar_hint.text = ("方向键调整航向 · %s 手动引爆航弹" % key_name("detonate") if kb else "十字键/左摇杆 调整航向 · %s 手动引爆航弹" % key_name("detonate")) + " · 按住 %s 加速 1/3" % key_name("boost") + " · 已飞行 %.0f 秒" % _radar_drone.elapsed
+	_radar_hint.text = ("方向键调整航向 · %s 手动投掷航弹" % key_name("detonate") if kb else "十字键/左摇杆 调整航向 · %s 手动投掷航弹" % key_name("detonate")) + " · 按住 %s 加速 1/3" % key_name("boost") + " · 已飞行 %.0f 秒" % _radar_drone.elapsed
 
 
 # ---------------------------------------------------------------- 顶部信息
@@ -1007,14 +1060,14 @@ func _hint_text() -> String:
 	var kb := state.kind == "keyboard"
 	var text := ""
 	if kb:
-		text = "WASD/方向键 移动 · 滚轮缩放 · 左键或 1/2/3 采集\nQ 造弩炮 · F 瞄准发射 · E 换目标 · R 研究所 · T 作战面板\nTab 物资 · Esc 菜单"
+		text = "WASD/方向键 移动 · 滚轮缩放 · 左键或 1/2/3 采集\nQ 造弩炮 · F 瞄准发射 · R 研究所 · T 作战面板\nTab 物资 · Esc 菜单"
 	else:
-		text = "左摇杆 移动 · 十字键缩放 · 右摇杆圆形光标 · A 指派采集\nX 瞄准发射 · Y 换目标 · LB 研究所 · RB 作战\nBACK 物资 · START 菜单"
+		text = "左摇杆 移动 · 十字键缩放 · 右摇杆圆形光标 · A 指派采集\nX 瞄准发射 · LB 研究所 · RB 作战\nBACK 物资 · START 菜单"
 	if state.drone != null and is_instance_valid(state.drone) and state.drone.mode == "remote":
 		if kb:
-			text += "\n遥控中：方向键 调整航向 · F 手动引爆航弹 · 按住 Shift 加速 1/3"
+			text += "\n遥控中：方向键 调整航向 · F 手动投掷航弹（%d 枚）· 按住 Shift 加速 1/3" % state.drone.bombs
 		else:
-			text += "\n遥控中：十字键/左摇杆 调整航向 · X 手动引爆航弹 · 按住 %s 加速 1/3" % key_name("boost")
+			text += "\n遥控中：十字键/左摇杆 调整航向 · X 手动投掷航弹（%d 枚）· 按住 %s 加速 1/3" % [state.drone.bombs, key_name("boost")]
 	return text
 
 

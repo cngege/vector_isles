@@ -23,6 +23,8 @@ var _layout_root: Control = null
 var _player_cells: Array = []
 var elimination_order: Array = []
 var _changing_scene := false
+## 九阶段：采集飘字合并缓冲（key = "玩家:wood|mine"）
+var _resource_gain_buffer: Dictionary = {}
 
 
 func _ready() -> void:
@@ -37,7 +39,8 @@ func _ready() -> void:
 		var ang: float = angle_offset + TAU * float(i) / float(count) + rng.randf_range(-0.22, 0.22)
 		var dist: float = 105.0 + rng.randf_range(0.0, 22.0)
 		centers.append(Vector3(cos(ang) * dist, 0.0, sin(ang) * dist))
-		radii.append(rng.randf_range(24.0, 30.0))
+		# 九阶段：岛屿面积 ×1.5 → 半径 ×√1.5（约 29.4–36.7）
+		radii.append(rng.randf_range(24.0, 30.0) * sqrt(GameConst.ISLAND_AREA_SCALE))
 	_layout_root = Control.new()
 	_layout_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_layout_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -530,7 +533,7 @@ func build_ballista(index: int) -> void:
 		rigs[index].hud.flash_hint("弩炮建造完成：等级 %d（伤害 %d）" % [st.ballista_level, st.ballista_damage()])
 
 
-## 打开弩炮瞄准面板（三阶段：先调整水平/垂直角度，再确认发射）
+## 打开弩炮瞄准面板（九阶段：不再自动刷新角度——仅首次打开自动对准最近敌人，之后重开面板保留玩家当前角度）
 func open_aim_panel(index: int) -> void:
 	if finished:
 		return
@@ -540,22 +543,41 @@ func open_aim_panel(index: int) -> void:
 	if st.ballista_level <= 0:
 		_hint(index, "需要弩炮：按 Q 建造（需先研究弩炮图纸）", "需要弩炮：在作战面板（RB）建造（需先研究弩炮图纸）")
 		return
-	var target := _resolve_target(st)
-	if target == null:
+	if _alive_enemy_indices(st).is_empty():
 		rigs[index].hud.flash_hint("没有可攻击的目标")
 		return
-	var origin := _ballista_origin(st)
-	var to_target: Vector3 = target.island.base_node.global_position - origin
-	var dist := Vector2(to_target.x, to_target.z).length()
-	if st.aim_reset:
-		# 装填后当前角度已重置：首次打开面板不再自动对准，必须手动寻找命中角
+	if not st.aim_initialized:
+		# 首次打开：自动对准最近的敌人（仅此一次）；之后重开面板不再改写角度，避免刷新作弊
+		var nearest := _nearest_enemy_index(st)
+		if nearest >= 0:
+			var target: PlayerState = players[nearest]
+			var origin := _ballista_origin(st)
+			var to_target: Vector3 = target.island.base_node.global_position - origin
+			var dist := Vector2(to_target.x, to_target.z).length()
+			st.aim_bearing = fposmod(rad_to_deg(atan2(to_target.x, to_target.z)), 360.0)
+			st.aim_elevation = clampf(GameConst.ballista_elevation_for(dist), GameConst.BALLISTA_ELEVATION_MIN, GameConst.BALLISTA_ELEVATION_MAX)
+		st.aim_initialized = true
 		st.aim_reset = false
-	else:
-		st.aim_bearing = rad_to_deg(atan2(to_target.x, to_target.z))
-		st.aim_elevation = clampf(GameConst.ballista_elevation_for(dist), GameConst.BALLISTA_ELEVATION_MIN, GameConst.BALLISTA_ELEVATION_MAX)
 	st.emit_changed()
 	rigs[index].hud.open_panel(PlayerHUD.PANEL_AIM)
-	_hint(index, "调整方位/仰角后按回车 发射", "调整方位/仰角后按 A 发射")
+	_hint(index, "方向键调整方位/仰角（长按可快速调整）后按回车 发射", "十字键调整方位/仰角（长按可快速调整）后按 A 发射")
+
+
+## 九阶段：弩炮多目标解算——每个存活敌人给出一组瞄准单位数据（距离/方位/偏差/命中）。
+func ballista_solutions(index: int) -> Array:
+	var st: PlayerState = players[index] if index >= 0 and index < players.size() else null
+	if st == null or not st.alive:
+		return []
+	var origin := _ballista_origin(st)
+	var out: Array = []
+	for enemy_index in _alive_enemy_indices(st):
+		var target: PlayerState = players[enemy_index]
+		var sol := GameConst.ballista_aim_solution(st.aim_bearing, st.aim_elevation, st.ballista_aim_offset, origin, target.island.base_node.global_position)
+		sol["index"] = enemy_index
+		sol["player"] = target
+		sol["name"] = target.display_name
+		out.append(sol)
+	return out
 
 
 ## 调整瞄准角度（dh：水平步进；de：仰角步进；单位=步进数）
@@ -578,7 +600,7 @@ func _ballista_origin(st: PlayerState) -> Vector3:
 	return Vector3.ZERO
 
 
-## 按当前瞄准角发射弩箭：水平方位与仰角共同决定弹道与是否命中。
+## 九阶段：按当前瞄准角发射弩箭——对所有存活敌人分别解算，命中满足容差的目标（多个命中取方位偏差最小者）。
 func fire_ballista_aimed(index: int) -> void:
 	if finished:
 		return
@@ -591,25 +613,30 @@ func fire_ballista_aimed(index: int) -> void:
 	if st.cooldown > 0.0:
 		rigs[index].hud.flash_hint("弩炮装填中：%.1f 秒（每箭需重新瞄准）" % st.cooldown)
 		return
-	var target := _resolve_target(st)
-	if target == null:
+	var sols := ballista_solutions(index)
+	if sols.is_empty():
 		rigs[index].hud.flash_hint("没有可攻击的目标")
 		return
 	if not st.can_afford(GameConst.BALLISTA_BOLT_COST):
 		rigs[index].hud.flash_hint("弩箭不足：每箭需要 %s" % st.cost_text(GameConst.BALLISTA_BOLT_COST))
 		return
+	# 多目标解算：命中者里取方位偏差最小；未命中时取最近似目标仅用于落点/可见性
+	var best_hit: Dictionary = {}
+	var aim_ref: Dictionary = {}
+	for sol in sols:
+		var d: float = absf(float(sol["bearing_diff"]))
+		if aim_ref.is_empty() or d < absf(float(aim_ref["bearing_diff"])):
+			aim_ref = sol
+		if bool(sol["hit"]) and (best_hit.is_empty() or d < absf(float(best_hit["bearing_diff"]))):
+			best_hit = sol
+	var hit: bool = not best_hit.is_empty()
+	var target: PlayerState = (best_hit["player"] if hit else aim_ref["player"]) as PlayerState
 	st.spend(GameConst.BALLISTA_BOLT_COST)
 	# 从弩炮设备位置发射（修复：不再从基地中心飞出）
-	var from: Vector3 = _ballista_origin(st) + Vector3(0.0, 5.5, 0.0)
-	var to_target: Vector3 = target.island.base_node.global_position - from
-	var flat_dist := Vector2(to_target.x, to_target.z).length()
-	var target_bearing := rad_to_deg(atan2(to_target.x, to_target.z))
-	# 八阶段：弩炮有固定的装订偏移；实际射出方向 = 当前瞄准角 - 偏移。
-	# 玩家必须找到“瞄准角 = 目标方位 + 偏移”的固定命中角，初始自动瞄准不会直接命中。
-	var effective_bearing: float = st.aim_bearing - st.ballista_aim_offset
-	var bearing_diff := absf(wrapf(effective_bearing - target_bearing, -180.0, 180.0))
+	var origin := _ballista_origin(st)
+	var from: Vector3 = origin + Vector3(0.0, 5.5, 0.0)
 	var range_now := GameConst.ballista_range_for(st.aim_elevation)
-	var hit := bearing_diff <= GameConst.BALLISTA_HIT_ANGLE_TOL and absf(range_now - flat_dist) <= GameConst.BALLISTA_HIT_RANGE_TOL
+	var effective_bearing: float = st.aim_bearing - st.ballista_aim_offset
 	var dir := Vector3(sin(deg_to_rad(effective_bearing)), 0.0, cos(deg_to_rad(effective_bearing)))
 	var to: Vector3
 	if hit:
@@ -621,7 +648,7 @@ func fire_ballista_aimed(index: int) -> void:
 	var arc := clampf(sin(deg_to_rad(st.aim_elevation)) * range_now * 0.45, 6.0, 70.0)
 	var duration := clampf(1.4 + range_now / 160.0, 1.4, 3.4)
 	st.cooldown = GameConst.BALLISTA_RELOAD_TIME
-	# 八阶段：装填时当前角度重置（下一次打开必须重新寻找命中角）
+	# 八阶段：装填时当前角度重置（下一次打开保持 0°/45°，不会自动刷新回目标方向）
 	st.aim_bearing = 0.0
 	st.aim_elevation = 45.0
 	st.aim_reset = true
@@ -655,49 +682,14 @@ func fire_ballista_aimed(index: int) -> void:
 		rigs[index].hud.flash_hint("弩炮发射（落空，装填 %.0f 秒）" % GameConst.BALLISTA_RELOAD_TIME)
 
 
-func cycle_target(index: int) -> void:
-	if finished:
-		return
-	var st: PlayerState = players[index]
-	if not st.alive:
-		return
-	st.target_index = _next_target(st)
-	if st.target_index >= 0:
-		var t: PlayerState = players[st.target_index]
-		st.target_display = t.display_name
-		st.emit_changed()
-		rigs[index].hud.flash_hint("目标锁定：%s（%s）" % [t.display_name, t.island_name])
-	else:
-		st.target_display = ""
-		st.emit_changed()
-		rigs[index].hud.flash_hint("没有可攻击的目标")
-
-
-func _next_target(st: PlayerState) -> int:
-	var order: Array = []
-	for i in range(players.size()):
-		if i != st.index and players[i].alive:
-			order.append(i)
-	if order.is_empty():
-		return -1
-	if order.has(st.target_index):
-		var pos: int = order.find(st.target_index)
-		return order[(pos + 1) % order.size()]
-	return order[0]
-
-
-func _resolve_target(st: PlayerState) -> PlayerState:
-	if st.target_index >= 0 and st.target_index < players.size():
-		var t: PlayerState = players[st.target_index]
-		if t.alive and t != st:
-			return t
-	st.target_index = _next_target(st)
-	if st.target_index >= 0:
-		var next_t: PlayerState = players[st.target_index]
-		st.target_display = next_t.display_name
-		st.emit_changed()
-		return next_t
-	return null
+## 九阶段：存活敌人索引列表（用于弩炮多目标 / 自动飞控随机目标 / 编程飞控最近目标）。
+func _alive_enemy_indices(st: PlayerState) -> Array:
+	var list: Array = []
+	for p in players:
+		if p.index == st.index or not p.alive or p.island == null or p.island.base_node == null:
+			continue
+		list.append(p.index)
+	return list
 
 
 func _nearest_enemy_index(st: PlayerState) -> int:
@@ -711,6 +703,14 @@ func _nearest_enemy_index(st: PlayerState) -> int:
 			best_d = d
 			best = p.index
 	return best
+
+
+## 九阶段：自动飞控起飞时随机选择一个存活敌人。
+func _random_enemy_index(st: PlayerState) -> int:
+	var list := _alive_enemy_indices(st)
+	if list.is_empty():
+		return -1
+	return int(list[rng.randi_range(0, list.size() - 1)])
 
 
 # ---------------------------------------------------------------- 研究 / 面板
@@ -896,11 +896,13 @@ func _cycle_block_param(block: Dictionary) -> void:
 
 
 ## 程序积木使用的受限目标解析（不暴露场景节点）。
+## 九阶段：取消手动选目标后，编程飞控暂按「最近的存活敌人」解析（后续大改时再扩展）。
 func program_target_point(player_index: int, target_kind: String) -> Vector3:
 	var st: PlayerState = players[player_index]
-	var target := _resolve_target(st)
-	if target == null:
+	var enemy_index := _nearest_enemy_index(st)
+	if enemy_index < 0:
 		return st.island.base_node.global_position
+	var target: PlayerState = players[enemy_index]
 	match target_kind:
 		"enemy_lab":
 			if target.lab_alive and target.lab_node != null and is_instance_valid(target.lab_node):
@@ -915,7 +917,7 @@ func program_target_point(player_index: int, target_kind: String) -> Vector3:
 			return target.island.base_node.global_position
 
 
-## 程序积木投放航弹：只处理附近敌方设施，返回是否成功投放。
+## 程序积木投放航弹：每次投放 1 枚（双弹挂架可分两次投放），返回是否成功投放。
 func program_drop_bomb(drone: Drone, facility: Dictionary) -> bool:
 	if drone == null or not is_instance_valid(drone) or not drone.alive or not drone.has_bomb:
 		return false
@@ -924,7 +926,7 @@ func program_drop_bomb(drone: Drone, facility: Dictionary) -> bool:
 	var attacker: PlayerState = drone.state
 	var target: PlayerState = facility["player"]
 	var kind := String(facility["kind"])
-	drone.has_bomb = false
+	drone.bombs -= 1
 	Explosion.burst(self, drone.global_position + Vector3(0, -8, 0), Color(1.0, 0.6, 0.2), Visibility.layers_for_players([attacker.index, target.index]), 1.5)
 	_apply_bomb(attacker, target, kind, facility.get("node", null))
 	rigs[attacker.index].hud.flash_hint("编程无人机投放航弹：命中%s的%s" % [target.display_name, _kind_name(kind)])
@@ -1025,16 +1027,20 @@ func mount_bomb(index: int) -> void:
 	if not st.drone_ready:
 		rigs[index].hud.flash_hint("请先生产无人机主体")
 		return
-	if st.drone_has_bomb:
-		rigs[index].hud.flash_hint("航弹已经挂载")
+	var slots: int = st.bomb_slots()
+	if st.drone_bombs >= slots:
+		if slots < GameConst.DRONE_BOMB_SLOTS_DUAL and not st.tech_done("drone_bomb_slot"):
+			rigs[index].hud.flash_hint("挂载槽位已满（%d/%d）· 研究「无人机多弹挂架」可挂 2 枚" % [st.drone_bombs, slots])
+		else:
+			rigs[index].hud.flash_hint("挂载槽位已满（%d/%d）" % [st.drone_bombs, slots])
 		return
 	if not st.can_afford(GameConst.DRONE_BOMB_COST):
 		rigs[index].hud.flash_hint("资源不足：需要 %s" % st.cost_text(GameConst.DRONE_BOMB_COST))
 		return
 	st.spend(GameConst.DRONE_BOMB_COST)
-	st.drone_has_bomb = true
+	st.drone_bombs += 1
 	st.emit_changed()
-	rigs[index].hud.flash_hint("已挂载无人机航弹（命中造成 %d 伤害）" % GameConst.DRONE_BOMB_DAMAGE)
+	rigs[index].hud.flash_hint("已挂载航弹 %d/%d（每枚命中造成 %d 伤害）" % [st.drone_bombs, slots, GameConst.DRONE_BOMB_DAMAGE])
 
 
 func cycle_drone_controller(index: int) -> void:
@@ -1091,8 +1097,23 @@ func launch_drone(index: int, override: Dictionary = {}) -> Drone:
 		if err != "":
 			rigs[index].hud.flash_hint("程序无效：%s" % err)
 			return null
-	var has_bomb: bool = bool(override.get("has_bomb", st.drone_has_bomb))
-	var target_index: int = int(override.get("target_index", _nearest_enemy_index(st)))
+	# 九阶段：挂载数量（测试可注入 bombs；兼容旧 has_bomb 注入 = 1 枚）
+	var bombs: int = int(override.get("bombs", -1))
+	if bombs < 0:
+		if override.has("has_bomb"):
+			bombs = 1 if bool(override.get("has_bomb")) else 0
+		else:
+			bombs = st.drone_bombs
+	bombs = clampi(bombs, 0, st.bomb_slots())
+	# 九阶段：目标由各攻击单位自行决定——自动飞控起飞时随机选择一名存活敌人；
+	# 编程飞控暂按最近敌人；远控只校验存在敌人（目标仅用于初始朝向与旧测试注入）。
+	var target_index := -1
+	if override.has("target_index"):
+		target_index = int(override.get("target_index"))
+	elif controller == "auto":
+		target_index = _random_enemy_index(st)
+	else:
+		target_index = _nearest_enemy_index(st)
 	if target_index < 0 or target_index >= players.size():
 		rigs[index].hud.flash_hint("没有可攻击的目标")
 		return null
@@ -1117,13 +1138,13 @@ func launch_drone(index: int, override: Dictionary = {}) -> Drone:
 		target_point += offset.normalized() * GameConst.AUTOPILOT_LOST_OFFSET
 	var drone := Drone.new()
 	add_child(drone)
-	drone.setup(self, st, controller, has_bomb, lost, target_index, from, target_point)
+	drone.setup(self, st, controller, bombs, lost, target_index, from, target_point)
 	if controller == "programmable" and program != null:
 		drone.setup_program(program)
 	drone.finished.connect(_on_drone_finished)
 	st.drone = drone
 	st.drone_ready = false
-	st.drone_has_bomb = false
+	st.drone_bombs = 0
 	st.drones_launched += 1
 	st.emit_changed()
 	if controller == "remote":
@@ -1147,7 +1168,8 @@ func get_remote_drone(index: int) -> Drone:
 	return null
 
 
-## 远控无人机手动引爆：若附近有敌方设施则用航弹结算，否则只爆炸。
+## 九阶段：远控无人机手动投掷航弹——每次按键投 1 枚；附近有敌方设施则结算，否则落空爆炸。
+## 投完最后一枚后无人机结束任务；还有剩余航弹时继续飞行（可再次投掷）。
 func detonate_remote_drone(index: int) -> void:
 	if finished:
 		return
@@ -1156,21 +1178,27 @@ func detonate_remote_drone(index: int) -> void:
 		return
 	var drone := get_remote_drone(index)
 	if drone == null:
-		rigs[index].hud.flash_hint("当前没有可引爆的远控无人机")
+		rigs[index].hud.flash_hint("当前没有可投弹的远控无人机")
 		return
 	if not drone.has_bomb:
-		rigs[index].hud.flash_hint("无人机未挂载航弹，无法引爆")
+		rigs[index].hud.flash_hint("无人机未挂载航弹，无法投掷")
 		return
 	var facility := find_enemy_facility(index, drone.global_position, GameConst.DRONE_DETONATE_RADIUS)
+	var msg := ""
 	if facility.is_empty():
 		Explosion.burst(self, drone.global_position + Vector3(0, -8, 0), Color(1.0, 0.6, 0.2), Visibility.PUBLIC_LAYER, 1.2)
-		rigs[index].hud.flash_hint("手动引爆航弹：附近没有敌方目标")
+		msg = "手动投掷航弹：附近没有敌方目标"
 	else:
 		var target: PlayerState = facility["player"]
 		Explosion.burst(self, drone.global_position + Vector3(0, -8, 0), Color(1.0, 0.6, 0.2), Visibility.layers_for_players([index, target.index]), 1.5)
 		_apply_bomb(st, target, String(facility["kind"]), facility.get("node", null))
-		rigs[index].hud.flash_hint("手动引爆航弹：命中%s的%s" % [target.display_name, _kind_name(String(facility["kind"]))])
-	drone.take_down()
+		msg = "手动投掷航弹：命中%s的%s" % [target.display_name, _kind_name(String(facility["kind"]))]
+	drone.bombs -= 1
+	if drone.bombs <= 0:
+		drone.take_down()
+	else:
+		msg += "（还剩 %d 枚 · %s 继续投掷）" % [drone.bombs, rigs[index].hud.key_name("detonate")]
+	rigs[index].hud.flash_hint(msg)
 
 
 func _on_drone_finished(drone: Drone) -> void:
@@ -1211,20 +1239,11 @@ func on_auto_drone_arrived(drone: Drone) -> void:
 	if not drone.has_bomb:
 		rigs[st.index].hud.flash_hint("无人机未挂载航弹，抵达但未造成伤害")
 		return
-	_apply_bomb(st, target, kind, null)
-	rigs[st.index].hud.flash_hint("自动无人机命中%s的%s" % [target.display_name, _kind_name(kind)])
-
-
-func on_remote_drone_contact(drone: Drone, facility: Dictionary) -> void:
-	var st: PlayerState = drone.state
-	var target: PlayerState = facility["player"]
-	var kind := String(facility["kind"])
-	Explosion.burst(self, drone.global_position + Vector3(0, -8, 0), Color(1.0, 0.6, 0.2), Visibility.layers_for_players([st.index, target.index]), 1.5)
-	if not drone.has_bomb:
-		rigs[st.index].hud.flash_hint("无人机未挂载航弹，接触%s但未造成伤害" % _kind_name(kind))
-		return
-	_apply_bomb(st, target, kind, facility.get("node", null))
-	rigs[st.index].hud.flash_hint("远控无人机命中%s的%s" % [target.display_name, _kind_name(kind)])
+	# 自动飞控抵达后一次投下全部剩余航弹（单枚 60，双弹 120）
+	var drop_count: int = maxi(drone.bombs, 1)
+	drone.bombs = 0
+	_apply_bomb(st, target, kind, null, drop_count)
+	rigs[st.index].hud.flash_hint("自动无人机命中%s的%s（%d 枚航弹）" % [target.display_name, _kind_name(kind), drop_count])
 
 
 func on_drone_lost_over_sea(drone: Drone) -> void:
@@ -1232,29 +1251,33 @@ func on_drone_lost_over_sea(drone: Drone) -> void:
 	rigs[drone.state.index].hud.flash_hint("无人机在海上失联")
 
 
-func _apply_bomb(attacker: PlayerState, target: PlayerState, kind: String, node: Node = null) -> void:
+## 九阶段：航弹结算——bomb_count 枚航弹；基地按 60×枚数扣血，研究所/ NPC 仍按单次摧毁（统计按枚数累计）。
+func _apply_bomb(attacker: PlayerState, target: PlayerState, kind: String, node: Node = null, bomb_count: int = 1) -> void:
+	var bombs: int = maxi(bomb_count, 1)
 	match kind:
 		"base":
-			target.take_damage(GameConst.DRONE_BOMB_DAMAGE)
+			var dmg: int = GameConst.DRONE_BOMB_DAMAGE * bombs
+			target.take_damage(dmg)
 			if attacker != null:
-				attacker.damage_dealt += GameConst.DRONE_BOMB_DAMAGE
+				attacker.damage_dealt += dmg
 			rigs[target.index].hud.flash_hit()
 			rigs[target.index].add_shake(0.45)
 			rigs[target.index].vibrate_hit()
-			_spawn_damage_text(target.island.base_node.global_position, GameConst.DRONE_BOMB_DAMAGE, Color(1.0, 0.72, 0.3), Visibility.PUBLIC_LAYER)
-			rigs[target.index].hud.flash_hint("遭受无人机航弹 -%d" % GameConst.DRONE_BOMB_DAMAGE)
+			_spawn_damage_text(target.island.base_node.global_position, dmg, Color(1.0, 0.72, 0.3), Visibility.PUBLIC_LAYER)
+			rigs[target.index].hud.flash_hint("遭受无人机航弹 -%d" % dmg)
 		"lab":
 			target.destroy_lab()
+			var lab_score: int = 60 * bombs
 			if attacker != null:
-				attacker.damage_dealt += 60
+				attacker.damage_dealt += lab_score
 			rigs[target.index].hud.flash_hit()
 			rigs[target.index].add_shake(0.4)
 			rigs[target.index].vibrate_hit()
-			_spawn_damage_text(target.island.base_node.global_position + Vector3(0, 2, 0), 60, Color(1.0, 0.72, 0.3), Visibility.PUBLIC_LAYER)
+			_spawn_damage_text(target.island.base_node.global_position + Vector3(0, 2, 0), lab_score, Color(1.0, 0.72, 0.3), Visibility.PUBLIC_LAYER)
 			rigs[target.index].hud.flash_hint("研究所被无人机摧毁！")
 		"npc":
 			if attacker != null:
-				attacker.damage_dealt += 30
+				attacker.damage_dealt += 30 * bombs
 			rigs[target.index].vibrate_hit()
 			var npc: Node = node if node != null and is_instance_valid(node) else null
 			if npc == null:
@@ -1351,6 +1374,79 @@ func _spawn_damage_text(pos: Vector3, amount: int, color: Color, layers: int = V
 	tween.tween_callback(lbl.queue_free)
 
 
+## 九阶段：采集飘字通用实现（向上飘 + 淡出，可按玩家色/资源色着色）。
+func _spawn_resource_label(pos: Vector3, text: String, color: Color, layers: int) -> Label3D:
+	var lbl := Label3D.new()
+	lbl.text = text
+	lbl.font_size = 52
+	lbl.pixel_size = 0.02
+	lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	lbl.no_depth_test = true
+	lbl.modulate = color
+	lbl.outline_size = 10
+	lbl.outline_modulate = MeshKit.PAPER_INK
+	lbl.layers = layers
+	add_child(lbl)
+	lbl.global_position = pos
+	var tween := create_tween()
+	tween.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	tween.tween_property(lbl, "global_position", lbl.global_position + Vector3(0.0, 3.6, 0.0), 1.0)
+	tween.parallel().tween_property(lbl, "modulate:a", 0.0, 1.0).set_delay(0.25)
+	tween.tween_callback(lbl.queue_free)
+	return lbl
+
+
+## 九阶段：采集资源飘字——在对应资源建筑（林场/矿场）上方显示「木头+10 / 铁+8 铜+8」。
+## 同一建筑 0.15 秒内的多次采集合并成一条（多个 NPC 同时进出矿场不重叠刷屏）。
+func spawn_resource_gain(index: int, gains: Dictionary) -> void:
+	if index < 0 or index >= players.size():
+		return
+	var st: PlayerState = players[index]
+	if st == null or st.island == null or gains.is_empty():
+		return
+	var is_wood_only: bool = gains.has("wood") and not gains.has("iron") and not gains.has("copper")
+	var key := "%d:%s" % [index, "wood" if is_wood_only else "mine"]
+	var buf: Dictionary = _resource_gain_buffer.get(key, {})
+	if buf.is_empty():
+		buf = {"gains": {}, "token": 0, "is_wood": is_wood_only}
+	for r in GameConst.RESOURCES:
+		var id := String(r["id"])
+		if gains.has(id) and int(gains[id]) > 0:
+			buf["gains"][id] = int(buf["gains"].get(id, 0)) + int(gains[id])
+	buf["token"] = int(buf["token"]) + 1
+	buf["is_wood"] = is_wood_only
+	_resource_gain_buffer[key] = buf
+	var token: int = int(buf["token"])
+	get_tree().create_timer(GameConst.RESOURCE_FLOAT_MERGE_TIME).timeout.connect(_flush_resource_gain.bind(key, token), CONNECT_ONE_SHOT)
+
+
+func _flush_resource_gain(key: String, token: int) -> void:
+	var buf: Dictionary = _resource_gain_buffer.get(key, {})
+	if buf.is_empty() or int(buf.get("token", -1)) != token:
+		return
+	_resource_gain_buffer.erase(key)
+	var index: int = int(String(key).split(":")[0])
+	if index < 0 or index >= players.size():
+		return
+	var st: PlayerState = players[index]
+	if st == null or st.island == null:
+		return
+	var parts: Array = []
+	for r in GameConst.RESOURCES:
+		var id := String(r["id"])
+		if buf["gains"].has(id) and int(buf["gains"][id]) > 0:
+			parts.append("%s+%d" % [String(r["name"]), int(buf["gains"][id])])
+	if parts.is_empty():
+		return
+	var text := "  ".join(parts)
+	var is_wood_only: bool = bool(buf.get("is_wood", false))
+	var camp: Node3D = st.island.lumber_camp if is_wood_only else st.island.mine_camp
+	var base_pos: Vector3 = st.island.base_node.global_position if st.island.base_node != null else Vector3.ZERO
+	var anchor: Vector3 = (camp.global_position if camp != null and is_instance_valid(camp) else base_pos) + Vector3(0.0, 7.2 if is_wood_only else 6.8, 0.0)
+	var color := Color(1.0, 0.88, 0.52) if is_wood_only else Color(1.0, 0.86, 0.55)
+	_spawn_resource_label(anchor, text, color, Visibility.owner_layers(index))
+
+
 func _on_player_eliminated(st: PlayerState) -> void:
 	st.eliminated_at = elapsed_time
 	elimination_order.append(st.index)
@@ -1365,11 +1461,6 @@ func _on_player_eliminated(st: PlayerState) -> void:
 	rigs[st.index].hud.show_defeated()
 	rigs[st.index].hud.hide_radar()
 	rigs[st.index].hud.enter_spectator_mode()
-	for p in players:
-		if p.target_index == st.index:
-			p.target_index = -1
-			p.target_display = ""
-			p.emit_changed()
 	var alive: Array = []
 	for p in players:
 		if p.alive:

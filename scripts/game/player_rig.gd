@@ -23,6 +23,9 @@ var cursor_node: Node3D = null
 var _cursor_time := 0.0
 var _shake_time := 0.0
 var _shake_strength := 0.0
+## 九阶段：弩炮瞄准长按计时（按住方向键超过延迟后连续快速调整）
+var _aim_hold_time := 0.0
+var _aim_hold_active := false
 ## 五阶段：手柄受击震动次数（用于测试/统计；键鼠玩家不增加）
 var vibration_count := 0
 
@@ -77,7 +80,7 @@ func _process(delta: float) -> void:
 		_set_cursor_visible(false)
 		return
 	if hud.is_panel_open():
-		_panel_input()
+		_panel_input(delta)
 		_set_cursor_visible(false)
 		return
 	var drone: Drone = game.get_remote_drone(state.index)
@@ -99,7 +102,7 @@ func _process(delta: float) -> void:
 	_update_camera()
 
 
-func _panel_input() -> void:
+func _panel_input(delta: float) -> void:
 	# 七阶段：面板打开时再次按对应键关闭（也是面板间切换）
 	if input.just("panel_research"):
 		_toggle_panel(PlayerHUD.PANEL_RESEARCH)
@@ -115,14 +118,19 @@ func _panel_input() -> void:
 		var side := input.nav_horizontal()
 		if nav.y != 0 or side != 0:
 			game.adjust_aim(state.index, float(side), float(-nav.y))
+		# 九阶段：长按快速调整（按下立即 1 步 → 0.28s 后 5→14 步/秒连续加速）
+		_tick_aim_hold(delta)
 		if input.just("confirm"):
 			game.on_panel_confirm(state.index)
 		if input.just("close"):
+			_reset_aim_hold()
 			hud.close_panel()
 		if input.just("menu"):
+			_reset_aim_hold()
 			hud.close_panel()
 			game.toggle_menu()
 		return
+	_reset_aim_hold()
 	if nav.y != 0:
 		hud.nav(nav.y)
 	if hud.current_panel() == PlayerHUD.PANEL_PROGRAM:
@@ -136,6 +144,27 @@ func _panel_input() -> void:
 	if input.just("menu"):
 		hud.close_panel()
 		game.toggle_menu()
+
+
+## 九阶段：弩炮瞄准长按加速。边沿的一步由 nav 处理；这里处理按住超过延迟后的连续调整。
+func _tick_aim_hold(delta: float) -> void:
+	var axis := input.aim_hold_vector()
+	if axis == Vector2i.ZERO:
+		_aim_hold_time = 0.0
+		_aim_hold_active = false
+		return
+	_aim_hold_active = true
+	_aim_hold_time += delta
+	if _aim_hold_time <= GameConst.BALLISTA_AIM_HOLD_DELAY:
+		return
+	var ramp: float = clampf((_aim_hold_time - GameConst.BALLISTA_AIM_HOLD_DELAY) / GameConst.BALLISTA_AIM_HOLD_RAMP, 0.0, 1.0)
+	var rate: float = lerpf(GameConst.BALLISTA_AIM_HOLD_RATE_START, GameConst.BALLISTA_AIM_HOLD_RATE_MAX, ramp)
+	game.adjust_aim(state.index, float(axis.x) * rate * delta, float(-axis.y) * rate * delta)
+
+
+func _reset_aim_hold() -> void:
+	_aim_hold_time = 0.0
+	_aim_hold_active = false
 
 
 func _toggle_panel(mode: String) -> void:
@@ -152,8 +181,6 @@ func _actions() -> void:
 		game.build_ballista(state.index)
 	if input.just("fire"):
 		game.open_aim_panel(state.index)
-	if input.just("cycle"):
-		game.cycle_target(state.index)
 	if input.just("panel_research"):
 		hud.toggle_panel(PlayerHUD.PANEL_RESEARCH)
 	if input.just("panel_ops"):

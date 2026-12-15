@@ -6,6 +6,9 @@ extends Node3D
 var index := 0
 var radius := 24.0
 var layer_mask := 2
+## 九阶段：不规则轮廓种子（所有纸层共用同一组，保证岛缘/沙滩/浪花/纸岩形状一致）
+var contour_seed_a := 0.0
+var contour_seed_b := 0.0
 var resource_nodes: Array = []
 var base_node: Node3D = null
 var lumber_camp: Node3D = null

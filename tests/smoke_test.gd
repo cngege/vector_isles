@@ -42,6 +42,8 @@ func _run() -> void:
 	await _test_power_plant_and_production()
 	await _test_drone_programming()
 	await _test_remote_boost()
+	await _test_phase9_world()
+	await _test_phase9_aim_targets()
 	await _test_drone_program_editing()
 	await _test_game_over_gamepad_return()
 	if failures == 0:
@@ -204,9 +206,9 @@ func _test_island_and_resource_respawn() -> void:
 			tree = node
 			break
 	_check(tree != null, "找到树木")
-	_check(tree.infinite, "林场资源为无限可采（不会出现无矿可采）")
-	_check(tree.consume(10) == 10 and tree.is_harvestable(), "采集后树木仍可继续采集")
-	_check(tree.consume(10000) == 10000 and tree.is_harvestable() and not tree.depleted, "大量采集也不会耗尽林场")
+	_check(not tree.infinite and tree.amount == GameConst.TREE_AMOUNT, "单棵树为有限量 %d 木（3 趟采完）" % GameConst.TREE_AMOUNT)
+	_check(tree.consume(10) == 10 and tree.is_harvestable() and tree.amount == GameConst.TREE_AMOUNT - 10, "采集 1 趟后树木剩余 20 木且仍可采")
+	_check(tree.consume(10000) == GameConst.TREE_AMOUNT - 10 and tree.depleted and not tree.is_harvestable(), "树木耗尽后进入消失状态")
 	root.remove_child(island)
 	island.queue_free()
 	root.remove_child(st)
@@ -439,8 +441,9 @@ func _test_game_integration() -> void:
 	for row in range(rig0.hud._row_count(PlayerHUD.PANEL_RESOURCES)):
 		res_text += rig0.hud._row_text(PlayerHUD.PANEL_RESOURCES, row) + "\n"
 	_check(rig0.hud._panel_title.text == "我的物资", "物资面板标题")
-	for keyword in ["基地耐久", "研究所", "弩炮", "目标", "NPC", "苍穹", "发电厂", "无人机"]:
+	for keyword in ["基地耐久", "研究所", "弩炮", "NPC", "苍穹", "发电厂", "无人机"]:
 		_check(res_text.find(keyword) >= 0, "我的物资包含%s信息" % keyword)
+	_check(res_text.find("目标：") < 0, "我的物资不再显示手动选择的目标（已移除手动选敌）")
 	rig0.hud.close_panel()
 	var vp := (rig0.hud.get_parent() as CanvasLayer).get_parent()
 	_check(vp is SubViewport, "HUD 位于 SubViewport 内")
@@ -495,8 +498,8 @@ func _test_game_integration() -> void:
 			break
 	_check(tree != null, "找到玩家岛上的树木")
 	if tree != null:
-		_check(tree.infinite, "场景内林场无限可采")
-		_check(tree.consume(10) == 10 and tree.is_harvestable(), "场景内采集后仍可继续采集")
+		_check(not tree.infinite and tree.amount == GameConst.TREE_AMOUNT, "场景内树木为有限单棵（砍完自动补种保持林场无限可采）")
+		_check(tree.consume(10) == 10 and tree.is_harvestable() and tree.amount == GameConst.TREE_AMOUNT - 10, "场景内采集后树木剩余量减少（可继续采集）")
 
 	# 弩炮需研究 + 伤害减半
 	var p1: PlayerState = game.players[1]
@@ -525,7 +528,12 @@ func _test_game_integration() -> void:
 	game.adjust_aim(0, 16.0, 0.0)
 	var dev_plot: Dictionary = rig0.hud.aim_plot_data()
 	_check(absf(float(dev_plot["bearing_diff"])) > 1.0 and bool(dev_plot["hit"]) == false, "水平偏差反映到弹道预览数据")
-	game.open_aim_panel(0)  # 重新瞄准回目标方向
+	# 九阶段：重新打开瞄准面板不得刷新当前角度（防止偏差大时重开面板“刷新”回较小角度）
+	var bearing_kept: float = p0.aim_bearing
+	var elev_kept: float = p0.aim_elevation
+	rig0.hud.close_panel()
+	game.open_aim_panel(0)
+	_check(is_equal_approx(p0.aim_bearing, bearing_kept) and is_equal_approx(p0.aim_elevation, elev_kept), "重新打开瞄准面板保留当前角度（不刷新）")
 	# 八阶段：固定命中角 = 目标方位 + 地图随机偏移；手动校准后才能命中
 	p0.aim_bearing = fposmod(float(plot["target_bearing"]) + p0.ballista_aim_offset, 360.0)
 	p0.aim_elevation = float(plot["suggested"])
@@ -556,6 +564,7 @@ func _test_game_integration() -> void:
 	# 错误方位瞄准 → 落空、不造成伤害（重新打开面板并重新瞄准）
 	p0.cooldown = 0.0
 	game.open_aim_panel(0)
+	_check(is_equal_approx(p0.aim_bearing, 0.0) and is_equal_approx(p0.aim_elevation, 45.0), "装填重置后重开面板保持 0°/45°，不会自动对回目标")
 	p0.aim_bearing = fposmod(p0.aim_bearing + 90.0, 360.0)
 	var hp_miss: int = p1.base_hp
 	game.fire_ballista_aimed(0)
@@ -604,6 +613,7 @@ func _test_game_integration() -> void:
 	_check(drone != null, "远控无人机发射成功")
 	_check(p0.drone == drone, "玩家状态记录在飞无人机")
 	_check(rig0.hud.radar_active(), "远控玩家显示 30×30 雷达屏")
+	_check(rig0.hud._radar_legend != null and rig0.hud._radar_legend.text.find("己方") >= 0, "雷达面板显示己方/敌方图例")
 	_check(drone.scan_grid().size() == 900, "雷达网格 900 格")
 	var cells0: Array = drone.scan_grid()
 	var count0 := 0
@@ -633,35 +643,42 @@ func _test_game_integration() -> void:
 	_check(cells_fac.has(100 + p1.index), "抵近后雷达显示敌方基地像素")
 	_check(cells_fac.has(200 + p1.index), "抵近后雷达显示敌方研究所像素")
 
-	# 远控命中（挂载航弹 → 伤害 120）
+	# 九阶段：雷达显示己方岛屿/基地（薄荷绿特殊标记）
+	_check(cells1.has(GameConst.RADAR_OWN_ISLAND_CODE + p0.index), "雷达显示己方岛屿（特殊标记 code）")
+	_check(cells0.has(GameConst.RADAR_OWN_BASE_CODE + p0.index), "雷达显示己方基地")
+	_check(cells_fac.has(GameConst.RADAR_OWN_ISLAND_CODE + p0.index), "抵近敌岛后雷达仍保留己方岛屿标记")
+	# 九阶段：远控在敌方建筑上方不再自动投弹，仅手动投掷
 	var hp_before2: int = p1.base_hp
 	drone.global_position = p1.island.base_node.global_position + Vector3(0, 10, 0)
 	drone.step(0.05)
 	await process_frame
-	_check(p1.base_hp == hp_before2 - GameConst.DRONE_BOMB_DAMAGE, "远控无人机命中基地造成 %d 伤害" % GameConst.DRONE_BOMB_DAMAGE)
-	_check(p0.drone == null, "命中后无人机任务结束")
+	_check(p1.base_hp == hp_before2 and is_instance_valid(drone) and drone.alive and p0.drone == drone, "远控掠过敌方基地不自动投弹（仅手动投掷）")
+	game.detonate_remote_drone(0)
+	await process_frame
+	_check(p1.base_hp == hp_before2 - GameConst.DRONE_BOMB_DAMAGE, "手动投掷 1 枚航弹命中基地造成 %d 伤害" % GameConst.DRONE_BOMB_DAMAGE)
+	_check(p0.drone == null, "投完最后一枚航弹后无人机任务结束")
 	_check(rig0.hud.radar_active() == false, "无人机结束后雷达屏关闭")
 
-	# 远控无人机手动引爆航弹
+	# 远控无人机手动投掷航弹（单弹槽，1 枚）
 	game.produce_drone(0)
 	_complete_drone_production(p0)
 	game.mount_bomb(0)
 	var det_drone: Drone = game.launch_drone(0, {"controller": "remote", "has_bomb": true})
-	_check(det_drone != null, "发射可手动引爆的远控无人机")
+	_check(det_drone != null, "发射可手动投掷的远控无人机")
 	det_drone.global_position = p1.island.base_node.global_position + Vector3(0, 10, 0)
 	var hp_det: int = p1.base_hp
 	game.detonate_remote_drone(0)
 	await process_frame
-	_check(p1.base_hp == hp_det - GameConst.DRONE_BOMB_DAMAGE, "手动引爆航弹命中基地造成伤害")
-	_check(p0.drone == null, "引爆后无人机任务结束")
-	# 未挂载航弹不能引爆
+	_check(p1.base_hp == hp_det - GameConst.DRONE_BOMB_DAMAGE, "手动投掷航弹命中基地造成伤害")
+	_check(p0.drone == null, "投出航弹后无人机任务结束")
+	# 未挂载航弹不能投掷
 	game.produce_drone(0)
 	_complete_drone_production(p0)
 	var no_bomb_det: Drone = game.launch_drone(0, {"controller": "remote", "has_bomb": false})
 	var hp_det2: int = p1.base_hp
 	game.detonate_remote_drone(0)
-	_check(p1.base_hp == hp_det2, "未挂载航弹时引爆不造成伤害")
-	_check(is_instance_valid(no_bomb_det) and no_bomb_det.alive, "未挂载航弹时无人机不会因引爆而结束")
+	_check(p1.base_hp == hp_det2, "未挂载航弹时投掷不造成伤害")
+	_check(is_instance_valid(no_bomb_det) and no_bomb_det.alive, "未挂载航弹时无人机不会因投掷指令而结束")
 	no_bomb_det.take_down()
 	await process_frame
 
@@ -675,9 +692,35 @@ func _test_game_integration() -> void:
 	no_bomb_drone.step(0.05)
 	await process_frame
 	_check(p1.base_hp == hp_no_bomb, "未挂载航弹的无人机不造成伤害")
+	no_bomb_drone.take_down()
+	await process_frame
 
-	# 无人机在高度 10 飞行，仍须能接触并摧毁地面 NPC
-	# 只保留一名 NPC，避免两个 NPC 距离过近时无人机接触目标不确定（测试抖动）
+	# 九阶段：多弹挂架——默认槽位 1 枚；研究后可挂 2 枚；每枚 60 伤害，两枚合计 120（等于旧版单发）
+	_check(p0.bomb_slots() == 1, "默认挂载槽位为 1")
+	p0.research["drone_bomb_slot"] = "done"
+	p0._refresh_research_states()
+	_check(p0.bomb_slots() == 2, "研究「无人机多弹挂架」后挂载槽位为 2")
+	game.produce_drone(0)
+	_complete_drone_production(p0)
+	game.mount_bomb(0)
+	game.mount_bomb(0)
+	game.mount_bomb(0)  # 第 3 次应被拒绝
+	_check(p0.drone_bombs == 2, "双弹挂架可连续挂载 2 枚（第 3 次被拒绝）")
+	var dual_drone: Drone = game.launch_drone(0, {"controller": "remote"})
+	_check(dual_drone != null and dual_drone.bombs == 2, "双弹无人机发射时携带 2 枚航弹")
+	dual_drone.global_position = p1.island.base_node.global_position + Vector3(0, 10, 0)
+	var hp_dual: int = p1.base_hp
+	game.detonate_remote_drone(0)
+	await process_frame
+	_check(p1.base_hp == hp_dual - GameConst.DRONE_BOMB_DAMAGE, "投第 1 枚航弹造成 %d 伤害" % GameConst.DRONE_BOMB_DAMAGE)
+	_check(is_instance_valid(dual_drone) and dual_drone.alive and dual_drone.bombs == 1 and p0.drone == dual_drone, "双弹无人机投 1 枚后仍存活并可再次投掷")
+	game.detonate_remote_drone(0)
+	await process_frame
+	_check(p1.base_hp == hp_dual - GameConst.DRONE_BOMB_DAMAGE * 2, "两枚航弹合计造成 %d 伤害（等于旧版单发 120）" % (GameConst.DRONE_BOMB_DAMAGE * 2))
+	_check(p0.drone == null, "第 2 枚投出后无人机任务结束")
+
+	# 九阶段：远控不再自动接触摧毁 NPC；手动投掷命中才会摧毁
+	# 只保留一名 NPC，避免两个 NPC 距离过近时目标不确定（测试抖动）
 	for w in p1.workers:
 		if is_instance_valid(w):
 			w.die()
@@ -687,13 +730,16 @@ func _test_game_integration() -> void:
 	game.produce_drone(0)
 	_complete_drone_production(p0)
 	var npc_drone: Drone = game.launch_drone(0, {"controller": "remote", "has_bomb": true})
-	_check(npc_drone != null, "发射用于 NPC 接触测试的无人机")
+	_check(npc_drone != null, "发射用于 NPC 投弹测试的无人机")
 	npc_drone.global_position = npc_a.global_position + Vector3(0, 10, 0)
 	var facility: Dictionary = game.find_enemy_facility(0, npc_drone.global_position, GameConst.DRONE_CONTACT_DIST)
-	_check(not facility.is_empty() and String(facility.get("kind", "")) == "npc", "无人机在高度 10 仍可判定接触地面 NPC")
+	_check(not facility.is_empty() and String(facility.get("kind", "")) == "npc", "无人机在高度 10 仍可判定附近地面 NPC")
 	npc_drone.step(0.05)
 	await process_frame
-	_check(not is_instance_valid(npc_a) or not p1.workers.has(npc_a), "远控无人机接触并摧毁敌方 NPC")
+	_check(p1.workers.has(npc_a), "远控掠过敌方 NPC 不再自动摧毁（仅手动投掷）")
+	game.detonate_remote_drone(0)
+	await process_frame
+	_check(not p1.workers.has(npc_a), "手动投掷航弹摧毁附近敌方 NPC")
 
 	# 自动飞控：70% 飞丢（roll 0.1）→ 无伤害
 	game.produce_drone(0)
@@ -1537,7 +1583,7 @@ func _test_remote_boost() -> void:
 	var far := Vector3(-3000, GameConst.DRONE_ALTITUDE, -3000)
 	var remote := Drone.new()
 	root.add_child(remote)
-	remote.setup(game, p0, "remote", false, false, -1, far, far + Vector3(100, 0, 0))
+	remote.setup(game, p0, "remote", 0, false, -1, far, far + Vector3(100, 0, 0))
 	remote.steer(Vector2.ZERO)
 	var start_pos := remote.global_position
 	remote.step(1.0)
@@ -1553,7 +1599,7 @@ func _test_remote_boost() -> void:
 	# 自动飞控即使被置 boost 也不加速
 	var auto_drone := Drone.new()
 	root.add_child(auto_drone)
-	auto_drone.setup(game, p0, "auto", false, false, 1, far, far + Vector3(100, 0, 0))
+	auto_drone.setup(game, p0, "auto", 0, false, 1, far, far + Vector3(100, 0, 0))
 	auto_drone.set_boost(true)
 	start_pos = auto_drone.global_position
 	auto_drone.step(1.0)
@@ -1596,6 +1642,254 @@ func _test_remote_boost() -> void:
 		await _step_frames(4)
 		_check(not flown.boost, "松开 Shift 后远控无人机恢复常速")
 		flown.take_down()
+	await process_frame
+	root.remove_child(game)
+	game.queue_free()
+	await process_frame
+	Session.reset()
+
+
+## 九阶段：岛屿面积/不规则轮廓、采集飘字、树木缩小/补种（带动画）。
+func _test_phase9_world() -> void:
+	print("-- phase9 world --")
+	_check(is_equal_approx(GameConst.ISLAND_AREA_SCALE, 1.5), "岛屿面积放大系数为 1.5")
+	_check(GameConst.TREE_MIN_TREES == 3, "树木补种阈值为 ≤3 棵")
+	Session.setup_debug(2)
+	var game = load("res://scenes/game.tscn").instantiate()
+	root.add_child(game)
+	await process_frame
+	await process_frame
+	var p0: PlayerState = game.players[0]
+	var island: Island = p0.island
+	# 岛屿面积：半径 ×√1.5
+	var rmin: float = 24.0 * sqrt(GameConst.ISLAND_AREA_SCALE)
+	var rmax: float = 30.0 * sqrt(GameConst.ISLAND_AREA_SCALE)
+	var radii_ok := true
+	for isl in game.islands:
+		var r: float = (isl as Island).radius
+		if r < rmin - 0.01 or r > rmax + 0.01:
+			radii_ok = false
+	_check(radii_ok, "岛屿半径按 √1.5 放大（%.1f–%.1f）" % [rmin, rmax])
+	# 不规则轮廓：Terrain 顶面边缘半径起伏（≈±12% 低频起伏 + 扇贝剪口）
+	var terrain := island.get_node_or_null("Terrain") as MeshInstance3D
+	var rim_min := INF
+	var rim_max := 0.0
+	if terrain != null and terrain.mesh != null:
+		for v in terrain.mesh.get_faces():
+			if absf(v.y) < 0.0005 and Vector2(v.x, v.z).length() > island.radius * 0.5:
+				var rr: float = Vector2(v.x, v.z).length()
+				rim_min = minf(rim_min, rr)
+				rim_max = maxf(rim_max, rr)
+	var rim_ratio: float = rim_max / maxf(rim_min, 0.01)
+	_check(rim_max > 0.0 and rim_ratio > 1.12, "岛屿恢复不规则轮廓（边缘半径 %.1f–%.1f，比值 %.2f）" % [rim_min, rim_max, rim_ratio])
+	# 让 NPC 停下，避免干扰采集测试
+	for w in p0.workers:
+		if is_instance_valid(w):
+			w.stop()
+	var tree: ResourceNode = null
+	for node in island.resource_nodes:
+		if is_instance_valid(node) and node.res_type == GameConst.RES_WOOD and not node.depleted:
+			tree = node
+			break
+	_check(tree != null, "找到可采集的树")
+	await create_timer(0.7).timeout  # 等初始生长动画结束
+	var base_scale_before: float = tree.base_scale.x
+	var worker0: Worker = p0.workers[0]
+	worker0.target_node = tree
+	worker0.target_mine = false
+	worker0.state = Worker.State.GATHER
+	worker0.gather_timer = 0.0
+	var wood_before: int = p0.get_resource("wood")
+	worker0._tick_gather(0.0)
+	await create_timer(0.42).timeout  # 飘字有 0.30 秒合并窗口（多 NPC 同点采集合并为一条）
+	await process_frame
+	_check(p0.get_resource("wood") == wood_before + GameConst.TRIP_AMOUNT, "NPC 采集木头 +%d" % GameConst.TRIP_AMOUNT)
+	_check(tree.amount == GameConst.TREE_AMOUNT - GameConst.TRIP_AMOUNT, "采集后单棵树剩余量减少")
+	var wood_label: Label3D = null
+	for child in game.get_children():
+		if child is Label3D and String((child as Label3D).text).find("木头+") >= 0:
+			wood_label = child
+	_check(wood_label != null and wood_label.text == "木头+%d" % GameConst.TRIP_AMOUNT, "林场上方出现木头采集飘字（%s）" % (wood_label.text if wood_label != null else "无"))
+	if wood_label != null:
+		var camp_pos: Vector3 = island.lumber_camp.global_position
+		var flat: float = Vector2(wood_label.global_position.x - camp_pos.x, wood_label.global_position.z - camp_pos.z).length()
+		_check(flat < 2.0 and wood_label.global_position.y > camp_pos.y + 2.0, "木头飘字显示在对应资源建筑（林场）上方")
+	await create_timer(0.4).timeout
+	_check(tree.visual_root != null and tree.visual_root.scale.x < base_scale_before * 0.95, "采集后树木缩小（动画 scale %.2f → %.2f）" % [base_scale_before, tree.visual_root.scale.x])
+	# 矿场采集：铁+4 铜+4 飘字在矿场建筑上方
+	var worker1: Worker = p0.workers[1]
+	var ore: ResourceNode = null
+	for node in island.resource_nodes:
+		if is_instance_valid(node) and node.subsurface and node.res_type == GameConst.RES_IRON:
+			ore = node
+			break
+	_check(ore != null, "找到矿脉")
+	var iron_before: int = p0.get_resource("iron")
+	var copper_before: int = p0.get_resource("copper")
+	var iron_nodes := 0
+	var copper_nodes := 0
+	for node in island.resource_nodes:
+		if is_instance_valid(node) and node.subsurface:
+			if node.res_type == GameConst.RES_IRON:
+				iron_nodes += 1
+			elif node.res_type == GameConst.RES_COPPER:
+				copper_nodes += 1
+	worker1.target_node = ore
+	worker1.target_mine = true
+	worker1.state = Worker.State.MINE
+	worker1.gather_timer = 0.0
+	worker1._tick_mine(0.0)
+	await create_timer(0.42).timeout
+	await process_frame
+	_check(p0.get_resource("iron") == iron_before + GameConst.MINE_TRIP_AMOUNT * iron_nodes and p0.get_resource("copper") == copper_before + GameConst.MINE_TRIP_AMOUNT * copper_nodes, "矿场采集铁/铜 各矿脉 +%d（铁 %d→%d，铜 %d→%d）" % [GameConst.MINE_TRIP_AMOUNT, iron_before, p0.get_resource("iron"), copper_before, p0.get_resource("copper")])
+	var mine_label: Label3D = null
+	for child in game.get_children():
+		if child is Label3D and String((child as Label3D).text).find("铁+") >= 0:
+			mine_label = child
+	_check(mine_label != null and mine_label.text.find("铜+") >= 0, "矿场上方出现采集飘字（%s）" % (mine_label.text if mine_label != null else "无"))
+	if mine_label != null:
+		var mcamp: Vector3 = island.mine_camp.global_position
+		var mflat: float = Vector2(mine_label.global_position.x - mcamp.x, mine_label.global_position.z - mcamp.z).length()
+		_check(mflat < 2.0 and mine_label.global_position.y > mcamp.y + 2.0, "矿场飘字显示在矿场建筑上方")
+	# 树木减少 → ≤3 棵立刻在别处补种新树（带生长动画）
+	var guard := 0
+	while guard < 40:
+		guard += 1
+		var harvest: Array = []
+		for node in island.resource_nodes:
+			if is_instance_valid(node) and node.res_type == GameConst.RES_WOOD and not node.depleted:
+				harvest.append(node)
+		if harvest.size() <= 4:
+			break
+		(harvest[0] as ResourceNode).consume(10000)
+		await process_frame
+	var before_list: Array = []
+	for node in island.resource_nodes:
+		if is_instance_valid(node) and node.res_type == GameConst.RES_WOOD and not node.depleted:
+			before_list.append(node)
+	_check(before_list.size() == 4, "砍到剩 4 棵（>3）时暂不补种（当前 %d 棵）" % before_list.size())
+	if before_list.size() == 4:
+		(before_list[0] as ResourceNode).consume(10000)
+		await process_frame
+	var after_list: Array = []
+	var regrown_node: ResourceNode = null
+	for node in island.resource_nodes:
+		if is_instance_valid(node) and node.res_type == GameConst.RES_WOOD and not node.depleted:
+			after_list.append(node)
+			if bool(node.regrown) and regrown_node == null:
+				regrown_node = node
+	_check(after_list.size() > 3, "存活树 ≤3 棵时立刻在别处补种（3 → %d 棵）" % after_list.size())
+	_check(regrown_node != null, "补种的是新长出的树（regrown）")
+	if regrown_node != null:
+		var early_scale: float = regrown_node.visual_root.scale.x
+		await create_timer(0.85).timeout
+		_check(regrown_node.visual_root.scale.x > early_scale and regrown_node.visual_root.scale.x >= regrown_node.base_scale.x * 0.9, "补种新树带生长动画（%.2f → %.2f）" % [early_scale, regrown_node.visual_root.scale.x])
+	root.remove_child(game)
+	game.queue_free()
+	await process_frame
+	Session.reset()
+
+
+## 九阶段：弩炮多目标瞄准/长按快速调角/自动随机选敌/远控存活时间 +50%/删除手动选敌。
+func _test_phase9_aim_targets() -> void:
+	print("-- phase9 aim & targeting --")
+	Session.setup_debug(3)
+	var game = load("res://scenes/game.tscn").instantiate()
+	root.add_child(game)
+	await process_frame
+	await process_frame
+	var p0: PlayerState = game.players[0]
+	var p1: PlayerState = game.players[1]
+	var p2: PlayerState = game.players[2]
+	_check(not game.has_method("cycle_target"), "已删除手动切换攻击目标（cycle_target）")
+	_check(is_equal_approx(GameConst.DRONE_REMOTE_LIFETIME_MULT, 1.5), "远控存活时间系数为 1.5")
+	_check(GameConst.DRONE_BOMB_DAMAGE == 60, "每枚航弹伤害为旧版一半（60）")
+	# 弩炮：首次打开自动对准最近敌人；多敌人时给出多个瞄准单位
+	p0.research["ballista"] = "done"
+	p0._refresh_research_states()
+	p0.add_resource("wood", 300)
+	p0.add_resource("iron", 300)
+	p0.add_resource("copper", 300)
+	game.build_ballista(0)
+	game.open_aim_panel(0)
+	await process_frame
+	var plot: Dictionary = game.rigs[0].hud.aim_plot_data()
+	var targets: Array = plot.get("targets", [])
+	_check(targets.size() == 2, "弩炮瞄准给出多个瞄准单位（2 个敌人 → %d 个目标）" % targets.size())
+	_check(game.ballista_solutions(0).size() == 2, "ballista_solutions 解算全部存活敌人")
+	var sol2: Dictionary = {}
+	for s in game.ballista_solutions(0):
+		if int(s["index"]) == 2:
+			sol2 = s
+	_check(not sol2.is_empty(), "解算包含第三名玩家（黄方）")
+	if not sol2.is_empty():
+		p0.aim_bearing = fposmod(float(sol2["target_bearing"]) + p0.ballista_aim_offset, 360.0)
+		p0.aim_elevation = float(sol2["suggested"])
+		var hp1: int = p1.base_hp
+		var hp2: int = p2.base_hp
+		game.fire_ballista_aimed(0)
+		await _step_frames(100, 12.0)
+		_check(p2.base_hp == hp2 - p0.ballista_damage() and p1.base_hp == hp1, "多个敌人时对准哪一个就命中哪一个（只伤黄方）")
+	# 长按快速调整：延迟期内不重复；按住 0.8s 连续多步；松开停止
+	var rig0: PlayerRig = game.rigs[0]
+	rig0.set_process(false)
+	p0.cooldown = 0.0
+	game.open_aim_panel(0)
+	p0.aim_bearing = 0.0
+	p0.aim_elevation = 45.0
+	rig0._reset_aim_hold()
+	var right_down := InputEventKey.new()
+	right_down.keycode = KEY_RIGHT
+	right_down.physical_keycode = KEY_RIGHT
+	right_down.pressed = true
+	var right_up := InputEventKey.new()
+	right_up.keycode = KEY_RIGHT
+	right_up.physical_keycode = KEY_RIGHT
+	right_up.pressed = false
+	Input.parse_input_event(right_down)
+	await _step_frames(2)
+	rig0._tick_aim_hold(0.1)
+	rig0._tick_aim_hold(0.1)
+	_check(is_equal_approx(p0.aim_bearing, 0.0), "长按延迟期内不重复调整（仅按下时的 1 步）")
+	for k in range(8):
+		rig0._tick_aim_hold(0.1)
+	var pressed_bearing: float = p0.aim_bearing
+	_check(pressed_bearing > GameConst.BALLISTA_AIM_STEP * 1.5, "长按方向键后连续快速调整（0.8s 约 +%.1f°）" % pressed_bearing)
+	Input.parse_input_event(right_up)
+	await _step_frames(2)
+	rig0._tick_aim_hold(0.1)
+	_check(is_equal_approx(p0.aim_bearing, pressed_bearing), "松开方向键后停止调整")
+	rig0.set_process(true)
+	rig0.hud.close_panel()
+	# 自动飞控：起飞时随机选择一名存活敌人（不再手动选敌）
+	for tech in ["power_plant", "drone_factory", "drone_autopilot", "drone_bomb"]:
+		p0.research[tech] = "done"
+	p0._refresh_research_states()
+	p0.add_resource("wood", 600)
+	p0.add_resource("iron", 600)
+	p0.add_resource("copper", 600)
+	game.rng.seed = 20261210
+	var picked: Dictionary = {}
+	for i in range(16):
+		game.produce_drone(0)
+		_complete_drone_production(p0)
+		var d: Drone = game.launch_drone(0, {"controller": "auto", "lost_roll": 0.99})
+		if d != null:
+			picked[int(d.target_index)] = true
+			d.take_down()
+		await process_frame
+	_check(picked.has(1) and picked.has(2), "自动飞控起飞时随机选择敌人（16 次覆盖 %s）" % str(picked.keys()))
+	# 远控存活时间 +50%（24 → 36 秒）；自动仍 24 秒
+	var far := Vector3(-3000, GameConst.DRONE_ALTITUDE, -3000)
+	var rd := Drone.new()
+	root.add_child(rd)
+	rd.setup(game, p0, "remote", 0, false, -1, far, far + Vector3(100, 0, 0))
+	rd.steer(Vector2.ZERO)
+	_check(is_equal_approx(rd.max_lifetime(), GameConst.DRONE_MAX_LIFETIME * 1.5), "远控无人机存活时间 +50%%（%.0f 秒）" % rd.max_lifetime())
+	rd.elapsed = GameConst.DRONE_MAX_LIFETIME + 0.5
+	rd.step(0.1)
+	_check(rd.alive, "远控无人机 24.5 秒时仍存活（上限 36 秒）")
+	rd.take_down()
 	await process_frame
 	root.remove_child(game)
 	game.queue_free()
