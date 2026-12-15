@@ -9,7 +9,7 @@ var game: Node = null
 var state: PlayerState = null
 var controller := ""          # auto / remote / programmable
 var mode := "auto"            # auto / remote
-## 九阶段：挂载的航弹数量（默认 0–1；研究多弹挂架后 0–2）。每枚 60 伤害。
+## 九阶段：挂载的航弹数量（默认 0–1；研究双弹挂架后 0–2）。每枚 60 伤害。
 var bombs := 0
 var has_bomb: bool:
 	get:

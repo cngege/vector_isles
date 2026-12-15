@@ -262,7 +262,7 @@ static func _add_tree(island: Island, local: Vector3, rng: RandomNumberGenerator
 	return node
 
 
-## 九阶段：树木耗尽后调用——统计岛上存活树（未耗尽），≤ TREE_MIN_TREES 时立刻在别处补种新树（直到 >3 棵）。
+## 九阶段：树木耗尽后调用——统计岛上存活树（未耗尽），≤ TREE_MIN_TREES 时立刻在林场附近补种新树（直到 >3 棵）。
 ## 这样林场/木头依旧不会枯竭，同时保留「树变少→新树长出」的可见过程。
 static func on_tree_depleted(island: Island) -> void:
 	if island == null:
@@ -283,19 +283,28 @@ static func on_tree_depleted(island: Island) -> void:
 		spawned += 1
 
 
-## 九阶段：为补种的新树找一个空位（避开建筑占位与已有树木，且在岛屿轮廓内）。
+## 九阶段调整：补种的新树生成在林场附近（围绕林场 4.2–8.5；近处挤满时放宽到 11，绝不在全岛随机撒点）。
+## 仍避开建筑占位与已有树木，并限制在岛屿轮廓内。
 static func _pick_regrow_position(island: Island) -> Vector3:
 	var radius: float = island.radius
 	var rng := RandomNumberGenerator.new()
 	rng.randomize()
 	var sites: Array = island.building_sites
-	var best := Vector3(radius * 0.55, 0.0, 0.0)
+	# 林场节点位置（island 局部坐标）；缺失时退回岛屿外环
+	var camp_pos := Vector3(radius * 0.55, 0.0, 0.0)
+	if island.lumber_camp != null and is_instance_valid(island.lumber_camp):
+		camp_pos = island.lumber_camp.position
+	var best := _clamp_to_island(camp_pos + Vector3(4.5, 0.0, 2.5), radius * 0.78, 10.0)
 	var best_clear := -INF
-	for attempt in range(90):
+	for attempt in range(160):
 		var ang: float = rng.randf_range(0.0, TAU)
-		var dist: float = radius * rng.randf_range(0.45, 0.78)
-		var local := Vector3(cos(ang) * dist, 0.0, sin(ang) * dist)
-		var clear: float = _site_clearance(local, 1.0, sites, 0.8)
+		var dist: float = rng.randf_range(GameConst.TREE_REGROW_MIN_DIST, GameConst.TREE_REGROW_MAX_DIST) if attempt < 110 else rng.randf_range(GameConst.TREE_REGROW_MIN_DIST, GameConst.TREE_REGROW_FAR_DIST)
+		var local := _clamp_to_island(camp_pos + Vector3(cos(ang) * dist, 0.0, sin(ang) * dist), radius * 0.78, 10.0)
+		# 岛缘夹紧后仍必须靠近林场（超过上限的候选直接丢弃，避免变相全岛随机）
+		var camp_d: float = Vector2(local.x - camp_pos.x, local.z - camp_pos.z).length()
+		if camp_d > GameConst.TREE_REGROW_MAX_FROM_CAMP:
+			continue
+		var clear: float = minf(_site_clearance(local, 0.9, sites, 0.0), camp_d - 3.8)
 		for node in island.resource_nodes:
 			if not is_instance_valid(node) or node.res_type != GameConst.RES_WOOD or node.depleted:
 				continue

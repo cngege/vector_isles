@@ -605,7 +605,8 @@ func _refresh_panel() -> void:
 		PANEL_OPS:
 			_panel_title.text = "作战面板 · 弩炮与无人机"
 		PANEL_AIM:
-			_panel_title.text = "弩炮瞄准"
+			# 九阶段调整：标题同步显示装填冷却，打开面板即可看到还需等待多久
+			_panel_title.text = ("弩炮瞄准 · 装填中 %.1f 秒" % state.cooldown) if state.cooldown > 0.0 else "弩炮瞄准 · 装填就绪"
 		PANEL_PROGRAM:
 			_panel_title.text = "无人机积木程序"
 			var have: int = program_blocks().size()
@@ -621,6 +622,9 @@ func _refresh_panel() -> void:
 		(_panel_rows[i] as Label).text = prefix + _row_text(_panel_mode, i)
 		if i == _selected and selectable:
 			(_panel_rows[i] as Label).add_theme_color_override("font_color", Color(1.0, 0.86, 0.56))
+		elif _panel_mode == PANEL_AIM and i == 0 and state.cooldown > 0.0:
+			# 装填中：冷却行用暖橙色高亮，便于一眼看到还需等待
+			(_panel_rows[i] as Label).add_theme_color_override("font_color", Color(1.0, 0.74, 0.42))
 		else:
 			(_panel_rows[i] as Label).add_theme_color_override("font_color", Color(0.94, 0.96, 0.93))
 	if _panel_footer:
@@ -685,7 +689,9 @@ func _aim_row_text(i: int) -> String:
 	var range_now: float = float(plot.get("range", 0.0))
 	match i:
 		0:
-			return "水平方位：%d°（长按方向键快速调整）" % int(round(state.aim_bearing))
+			# 九阶段调整：瞄准面板实时显示弩炮装填冷却（剩几秒 / 就绪），装填中高亮提示
+			var cd_text := ("装填中 %.1f 秒" % state.cooldown) if state.cooldown > 0.0 else "装填就绪"
+			return "水平方位：%d° · %s（长按快调）" % [int(round(state.aim_bearing)), cd_text]
 		1:
 			return "垂直仰角：%d°（理论射程 %d）  每箭 %s" % [int(round(state.aim_elevation)), int(round(range_now)), state.cost_text(GameConst.BALLISTA_BOLT_COST)]
 		2:
@@ -956,7 +962,7 @@ func _ops_row_text(i: int) -> String:
 			var slots: int = state.bomb_slots()
 			if state.drone_bombs >= slots:
 				if slots < GameConst.DRONE_BOMB_SLOTS_DUAL and not state.tech_done("drone_bomb_slot"):
-					return "挂载航弹：槽位已满 %d/%d（研究「无人机多弹挂架」可挂 2 枚）" % [state.drone_bombs, slots]
+					return "挂载航弹：槽位已满 %d/%d（研究「双弹挂架」可挂 2 枚）" % [state.drone_bombs, slots]
 				return "挂载航弹：槽位已满 %d/%d（每枚 %d 伤害）" % [state.drone_bombs, slots, GameConst.DRONE_BOMB_DAMAGE]
 			return "挂载航弹：[%s]  槽位 %d/%d（每枚 %d 伤害）" % [state.cost_text(GameConst.DRONE_BOMB_COST), state.drone_bombs, slots, GameConst.DRONE_BOMB_DAMAGE]
 		3:

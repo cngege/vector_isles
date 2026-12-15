@@ -30,7 +30,7 @@ var aim_bearing := 0.0
 var aim_elevation := 45.0
 ## 九阶段：首次打开瞄准面板时自动对准最近敌人一次；之后重开面板不再刷新角度
 var aim_initialized := false
-## 八阶段：每张地图为发射者随机固定的命中方位偏移；装填后当前角度重置
+## 八阶段：为发射者随机生成的命中方位偏移（九阶段起每次发射后重新随机）；装填后当前角度重置
 var ballista_aim_offset := 0.0
 var aim_reset := false
 
@@ -53,7 +53,7 @@ var sky_guard_node: Node3D = null
 
 ## 无人机
 var drone_ready := false
-## 九阶段：当前挂载的航弹数量（默认槽位 1；研究「无人机多弹挂架」后 2）
+## 九阶段：当前挂载的航弹数量（默认槽位 1；研究「双弹挂架」后 2）
 var drone_bombs := 0
 var drone_has_bomb: bool:
 	get:
@@ -283,7 +283,7 @@ func available_controllers() -> Array:
 	return list
 
 
-## 九阶段：无人机挂载槽位数量（默认 1；研究「无人机多弹挂架」后 2）。
+## 九阶段：无人机挂载槽位数量（默认 1；研究「双弹挂架」后 2）。
 func bomb_slots() -> int:
 	if tech_done("drone_bomb_slot"):
 		return GameConst.DRONE_BOMB_SLOTS_DUAL

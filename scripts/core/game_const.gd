@@ -42,11 +42,16 @@ const WORKER_SPEED := 5.0
 const TREE_AMOUNT := 30
 const ORE_AMOUNT := 40
 const RESOURCE_RESPAWN_TIME := 20.0
-## 九阶段：树木采集动画与自动补种——采集时缩小、耗尽消失；岛上存活树 ≤3 时立刻在别处长新树（生长动画）
+## 九阶段：树木采集动画与自动补种——采集时缩小、耗尽消失；岛上存活树 ≤3 时立刻在别处（林场附近）长新树（生长动画）
 const TREE_MIN_TREES := 3
 const TREE_GROW_TIME := 0.55
 const TREE_SHRINK_TIME := 0.22
 const TREE_DEPLETE_TIME := 0.35
+## 九阶段调整：补种新树围绕林场生成（距林场 4.2–8.5，拥挤时放宽到 11.0，且不超过 11.5）
+const TREE_REGROW_MIN_DIST := 4.2
+const TREE_REGROW_MAX_DIST := 8.5
+const TREE_REGROW_FAR_DIST := 11.0
+const TREE_REGROW_MAX_FROM_CAMP := 11.5
 ## 九阶段：采集飘字合并窗口（同一建筑短时间内的多次采集合并成一条，避免多个 NPC 同点飘字重叠）
 const RESOURCE_FLOAT_MERGE_TIME := 0.30
 
@@ -72,9 +77,11 @@ const BALLISTA_AIM_HOLD_DELAY := 0.28
 const BALLISTA_AIM_HOLD_RAMP := 1.1
 const BALLISTA_AIM_HOLD_RATE_START := 5.0
 const BALLISTA_AIM_HOLD_RATE_MAX := 14.0
-## 七阶段：每张地图为发射者随机生成一个固定的“命中方位偏移”（不显示、初始瞄准不命中）
+## 七阶段：为发射者随机生成“命中方位偏移”（不显示、初始瞄准不命中）。
+## 九阶段调整：每次发射后重新随机（不再是全图固定），且新偏移与上一次至少相差 4°，保证后续几发都需要重新校准。
 const BALLISTA_AIM_OFFSET_MIN := 8.0
 const BALLISTA_AIM_OFFSET_MAX := 22.0
+const BALLISTA_AIM_OFFSET_REROLL_MIN_DELTA := 4.0
 
 ## 研究树（顺序即面板顺序）
 const RESEARCH_TECHS: Array = [
@@ -115,8 +122,8 @@ const RESEARCH_TECHS: Array = [
 		"time": 12.0, "requires": ["drone_factory"], "placeholder": false,
 	},
 	{
-		"id": "drone_bomb_slot", "name": "无人机多弹挂架",
-		"desc": "挂载槽位 1 → 2 枚（每枚航弹伤害为原伤害的一半，两枚合计与旧版相同）",
+		"id": "drone_bomb_slot", "name": "双弹挂架",
+		"desc": "无人机挂载槽位 1 → 2 枚（每枚航弹伤害为原伤害的一半，两枚合计与旧版相同）",
 		"cost": {"wood": 25, "iron": 35, "copper": 25},
 		"time": 16.0, "requires": ["drone_bomb"], "placeholder": false,
 	},
@@ -175,7 +182,7 @@ const DRONE_SPEED := 20.0
 const DRONE_TURN_RATE := 2.4
 ## 手动远控加速：长按加速键（键鼠 Shift / 手柄 RT-ZR）时飞行速度提高 1/3（×4/3）。
 const DRONE_BOOST_MULT := 4.0 / 3.0
-## 九阶段：每枚航弹伤害减半（120 → 60）；默认 1 个挂载槽位，研究「无人机多弹挂架」后 2 个槽位。
+## 九阶段：每枚航弹伤害减半（120 → 60）；默认 1 个挂载槽位，研究「双弹挂架」后 2 个槽位。
 const DRONE_BOMB_DAMAGE := 60
 const DRONE_BOMB_SLOTS_BASE := 1
 const DRONE_BOMB_SLOTS_DUAL := 2
@@ -334,7 +341,7 @@ static func ballista_range_for(elevation_deg: float) -> float:
 
 
 ## 九阶段：弩炮瞄准解算（多目标共用）。返回目标距离/方位/偏差/理论射程/是否命中/建议仰角。
-## aim_bearing 是面板显示角；实际弹道方向 = aim_bearing - 地图固定偏移 aim_offset。
+## aim_bearing 是面板显示角；实际弹道方向 = aim_bearing - 当前命中偏移 aim_offset（每次发射后重新随机）。
 static func ballista_aim_solution(aim_bearing: float, aim_elevation: float, aim_offset: float, origin: Vector3, target_pos: Vector3) -> Dictionary:
 	var to_target: Vector3 = target_pos - origin
 	var dist := Vector2(to_target.x, to_target.z).length()

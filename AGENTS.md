@@ -7,7 +7,7 @@
 > 4. [docs/MCP.md](docs/MCP.md)（Godot MCP 连接方法）
 > 5. [docs/DESIGN.md](docs/DESIGN.md)（设计决策与边界）
 >
-> 当前进度：一到九阶段 + HUD 精简已完成；测试 **427 项断言 PASS / 0 FAIL**；Git 最新提交见 `git log -1`。
+> 当前进度：一到九阶段（含问题修复调整）+ HUD 精简已完成；测试 **438 项断言 PASS / 0 FAIL**；Git 最新提交见 `git log -1`。
 
 ---
 
@@ -38,7 +38,7 @@ $proj  = 'D:\GodotEngineGame\vector_isles'
 # 导入（新增 class_name / 字体 / 截图后必须执行）
 & $godot --headless --path $proj --import
 
-# 确定性测试（提交前必须跑；期望 427 PASS / 0 FAIL、stderr 无错误）
+# 确定性测试（提交前必须跑；期望 438 PASS / 0 FAIL、stderr 无错误）
 & $godot --headless --path $proj --script 'res://tests/smoke_test.gd'
 
 # 导出 Windows
@@ -78,7 +78,7 @@ Start-Process "$proj\exe\vector-isles.exe" -ArgumentList '--headless','--quit-af
 7. **无物理依赖**：项目用直接位置更新/导航网格，不要恢复 Jolt/物理体来实现移动。
 8. **手柄**：所有面键逻辑走 `GamepadMap`（Switch Pro 自动交换 AB/XY）；菜单/面板要保留键鼠与手柄两套可达路径。
 9. **UI 风格**：沿用 `assets/theme/ui_theme.tres` + `UIStyle/UIBackdrop` 的薄荷绿+深紫卡通风格；字体/参考素材鸣谢见 `docs/CREDITS.md`，不要移除鸣谢。
-10. **文档同步**：功能变更更新 README 阶段表/数值、DESIGN 对应章节、测试数量（当前 427 → 新数字）。
+10. **文档同步**：功能变更更新 README 阶段表/数值、DESIGN 对应章节、测试数量（当前 438 → 新数字）。
 11. **提交卫生**：不要提交 `.godot/`、`exe/`、`*.pck`、`.dsh/`、`.acl-recovery/`、临时 `~*.dll`；已有历史入库的 `.converge/` 不要继续扩展或新增；提交前 `git status --short` 应为空（除已忽略文件）。
 12. **完成标准**：测试通过 + 构建可启动 + README/DESIGN/测试数同步 + 截图（若 UI）+ Git 提交；报告里写清实际运行命令与结果，不要声称未执行的验证。
 13. **视觉任务的产出方式**：视觉子代理（MiniMax M4）**不能直接生成图片**——画面/图标/Logo/UI 图形类任务一律让它用**代码**完成：手写 `SVG`、`HTML/CSS`、`.gdshader`、`MeshKit` 程序化网格等；不要依赖图像生成通道，也不要让位图素材成为唯一来源。代码产出的视觉物必须在本仓库内 `--import` 后用 `run_scene`/截图验收。
@@ -99,8 +99,9 @@ Start-Process "$proj\exe\vector-isles.exe" -ArgumentList '--headless','--quit-af
 
 - 一到九阶段完成：随机岛/采集/研究/弩炮瞄准与装填/无人机三种飞控/苍穹/分屏/结算/UI 重制/积木编程框架/建筑防重叠/发电厂/弩炮随机校准/剪纸视觉。
 - 最近一轮（九阶段，见 `docs/DESIGN.md` 第 35 节与 `docs/REQUIREMENTS-phase9.md`）：采集飘字（林场/矿场上方）；远控存活 36 秒、雷达己方薄荷绿标记+图例、取消自动投弹改手动逐枚投掷；双弹挂架研究（槽位 1→2、每枚 60 伤害）；弩炮长按快速调角、重开面板不刷新角度、多瞄准单位；删除手动选敌（自动随机选敌/编程暂取最近）；树木缩小→耗尽→≤3 棵自动补种（生长动画）；岛屿恢复不规则轮廓且面积 ×1.5；NPC 改层叠剪纸小人（M4 视觉子代理）。
+- 九阶段问题修复调整（用户试玩反馈）：① 弩炮装填冷却显示在瞄准面板（标题 + 第 1 行实时「装填中 X.X 秒 / 装填就绪」，装填中橙色高亮）；② 弩炮偏差角改为**每次发射后重新随机**（`_roll_ballista_offset`，±8–22°、与上次至少差 4°），修复后续几发角度固定；③ 补种新树生成在**林场附近**（4.2–8.5，拥挤放宽到 11、≤11.5），不再全岛随机；④ 研究显示名「无人机多弹挂架」改为「**双弹挂架**」（科技 id `drone_bomb_slot` 不变）。
 - 手动远控加速：远控飞控中长按 Shift（手柄 RT / Switch Pro ZR）飞行速度 ×4/3（快 1/3，`GameConst.DRONE_BOOST_MULT`）；自动/编程飞控速度不变，HUD 遥控提示/雷达提示按设备显示加速键。
-- 已知限制：积木编程为框架版（6 块、无嵌套条件/变量/分享码；编辑器已支持块重排与选中块操作；九阶段起目标暂按最近敌人，后续大改）；无音效/联机/AI；单棵树有限 30 木但 ≤3 棵自动补种（不会枯竭）；发电厂不会被摧毁；弩炮命中偏移需试射校准。
+- 已知限制：积木编程为框架版（6 块、无嵌套条件/变量/分享码；编辑器已支持块重排与选中块操作；九阶段起目标暂按最近敌人，后续大改）；无音效/联机/AI；单棵树有限 30 木但 ≤3 棵时在林场附近自动补种（不会枯竭）；发电厂不会被摧毁；弩炮偏差角每发重新随机、需按预览重新试射校准。
 - 推荐下一步：程序命名/多套保存与预设模板、条件积木、遥测条、编程飞控目标系统大改、平衡与 4 人试玩；见 `docs/DRONE_PROGRAMMING.md` 与 `docs/IMPROVEMENTS-phase4.md`。
 
 ---
@@ -108,7 +109,7 @@ Start-Process "$proj\exe\vector-isles.exe" -ArgumentList '--headless','--quit-af
 ## 7. 接手检查清单
 
 - [ ] 读 README / DEVELOPMENT / DESIGN / MCP
-- [ ] 跑一次 headless 测试，确认 427 PASS
+- [ ] 跑一次 headless 测试，确认 438 PASS
 - [ ] 打开编辑器，确认 Ziva MCP 在线（若需要场景/截图工具）
 - [ ] `git status` 干净，确认最新提交
 - [ ] 新增功能先加/改测试，再改代码

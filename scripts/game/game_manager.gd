@@ -151,9 +151,8 @@ func _create_player(index: int, center: Vector3, radius: float, cell: Control) -
 	state.color = data["color"]
 	state.kind = String(data["kind"])
 	state.joy_device = int(data["joy_device"])
-	# 八阶段：每张地图为发射者随机生成固定命中方位偏移（不显示给玩家，初始瞄准不会直接命中）
-	var aim_sign: float = 1.0 if rng.randf() < 0.5 else -1.0
-	state.ballista_aim_offset = aim_sign * rng.randf_range(GameConst.BALLISTA_AIM_OFFSET_MIN, GameConst.BALLISTA_AIM_OFFSET_MAX)
+	# 七阶段：为发射者随机生成命中方位偏移（不显示给玩家，初始瞄准不会直接命中）；九阶段起每次发射后重新随机
+	state.ballista_aim_offset = _roll_ballista_offset()
 	state.island_name = GameConst.ISLAND_NAMES[rng.randi_range(0, GameConst.ISLAND_NAMES.size() - 1)]
 	add_child(state)
 	players.append(state)
@@ -600,6 +599,18 @@ func _ballista_origin(st: PlayerState) -> Vector3:
 	return Vector3.ZERO
 
 
+## 九阶段调整：随机生成命中方位偏移（±8–22°）；传入 previous 时保证与上一次至少相差 4°，避免后续几发角度“看起来没变”。
+func _roll_ballista_offset(previous: float = 0.0) -> float:
+	var sign_val: float = 1.0 if rng.randf() < 0.5 else -1.0
+	var val: float = sign_val * rng.randf_range(GameConst.BALLISTA_AIM_OFFSET_MIN, GameConst.BALLISTA_AIM_OFFSET_MAX)
+	var tries := 0
+	while absf(val - previous) < GameConst.BALLISTA_AIM_OFFSET_REROLL_MIN_DELTA and tries < 16:
+		sign_val = 1.0 if rng.randf() < 0.5 else -1.0
+		val = sign_val * rng.randf_range(GameConst.BALLISTA_AIM_OFFSET_MIN, GameConst.BALLISTA_AIM_OFFSET_MAX)
+		tries += 1
+	return val
+
+
 ## 九阶段：按当前瞄准角发射弩箭——对所有存活敌人分别解算，命中满足容差的目标（多个命中取方位偏差最小者）。
 func fire_ballista_aimed(index: int) -> void:
 	if finished:
@@ -648,10 +659,11 @@ func fire_ballista_aimed(index: int) -> void:
 	var arc := clampf(sin(deg_to_rad(st.aim_elevation)) * range_now * 0.45, 6.0, 70.0)
 	var duration := clampf(1.4 + range_now / 160.0, 1.4, 3.4)
 	st.cooldown = GameConst.BALLISTA_RELOAD_TIME
-	# 八阶段：装填时当前角度重置（下一次打开保持 0°/45°，不会自动刷新回目标方向）
+	# 装填时当前角度重置；九阶段调整：本次发射后偏差角重新随机，后续每一发都必须按新偏移重新校准
 	st.aim_bearing = 0.0
 	st.aim_elevation = 45.0
 	st.aim_reset = true
+	st.ballista_aim_offset = _roll_ballista_offset(st.ballista_aim_offset)
 	st.emit_changed()
 	# 五阶段：发射后关闭瞄准面板，装填期间需要重新打开并重新瞄准
 	rigs[index].hud.close_panel()
@@ -677,9 +689,9 @@ func fire_ballista_aimed(index: int) -> void:
 	add_child(projectile)
 	projectiles.append(projectile)
 	if hit:
-		rigs[index].hud.flash_hint("弩炮发射 → %s（装填 %.0f 秒，需重新瞄准）" % [target.display_name, GameConst.BALLISTA_RELOAD_TIME])
+		rigs[index].hud.flash_hint("弩炮发射 → %s（装填 %.0f 秒，需按新偏差角重新校准）" % [target.display_name, GameConst.BALLISTA_RELOAD_TIME])
 	else:
-		rigs[index].hud.flash_hint("弩炮发射（落空，装填 %.0f 秒）" % GameConst.BALLISTA_RELOAD_TIME)
+		rigs[index].hud.flash_hint("弩炮发射（落空，装填 %.0f 秒，偏差角已重新随机）" % GameConst.BALLISTA_RELOAD_TIME)
 
 
 ## 九阶段：存活敌人索引列表（用于弩炮多目标 / 自动飞控随机目标 / 编程飞控最近目标）。
@@ -1030,7 +1042,7 @@ func mount_bomb(index: int) -> void:
 	var slots: int = st.bomb_slots()
 	if st.drone_bombs >= slots:
 		if slots < GameConst.DRONE_BOMB_SLOTS_DUAL and not st.tech_done("drone_bomb_slot"):
-			rigs[index].hud.flash_hint("挂载槽位已满（%d/%d）· 研究「无人机多弹挂架」可挂 2 枚" % [st.drone_bombs, slots])
+			rigs[index].hud.flash_hint("挂载槽位已满（%d/%d）· 研究「双弹挂架」可挂 2 枚" % [st.drone_bombs, slots])
 		else:
 			rigs[index].hud.flash_hint("挂载槽位已满（%d/%d）" % [st.drone_bombs, slots])
 		return

@@ -522,7 +522,7 @@ func _test_game_integration() -> void:
 	_check(plot.has("range") and plot.has("dist") and plot.has("hit") and plot.has("apex"), "弹道预览数据完整（射程/目标距离/命中/弧高）")
 	_check(float(plot["range"]) > 0.0, "弹道预览给出理论射程")
 	_check(ballista_node != null, "记录弩炮设备节点")
-	_check(absf(p0.ballista_aim_offset) >= GameConst.BALLISTA_AIM_OFFSET_MIN, "地图为发射者生成固定命中偏移（%.1f°）" % p0.ballista_aim_offset)
+	_check(absf(p0.ballista_aim_offset) >= GameConst.BALLISTA_AIM_OFFSET_MIN and absf(p0.ballista_aim_offset) <= GameConst.BALLISTA_AIM_OFFSET_MAX, "初始命中偏移随机生成（%.1f°）" % p0.ballista_aim_offset)
 	_check(not bool(plot["hit"]), "初始瞄准角不会直接命中（需要校准）")
 	# 水平偏差必须进入可视化数据（俯视图按 bearing_diff 旋转瞄准线）
 	game.adjust_aim(0, 16.0, 0.0)
@@ -534,10 +534,11 @@ func _test_game_integration() -> void:
 	rig0.hud.close_panel()
 	game.open_aim_panel(0)
 	_check(is_equal_approx(p0.aim_bearing, bearing_kept) and is_equal_approx(p0.aim_elevation, elev_kept), "重新打开瞄准面板保留当前角度（不刷新）")
-	# 八阶段：固定命中角 = 目标方位 + 地图随机偏移；手动校准后才能命中
+	# 装填时当前角度重置；九阶段调整：发射后偏差角重新随机（至少与上次差 4°），后续每一发都要重新校准
 	p0.aim_bearing = fposmod(float(plot["target_bearing"]) + p0.ballista_aim_offset, 360.0)
 	p0.aim_elevation = float(plot["suggested"])
-	_check(bool(rig0.hud.aim_plot_data()["hit"]), "校准到固定命中角后预览显示可命中")
+	_check(bool(rig0.hud.aim_plot_data()["hit"]), "校准到当前命中角后预览显示可命中")
+	var offset_first: float = p0.ballista_aim_offset
 	var bolt_wood_before: int = p0.get_resource("wood")
 	var bolt_iron_before: int = p0.get_resource("iron")
 	var bolt_copper_before: int = p0.get_resource("copper")
@@ -548,6 +549,17 @@ func _test_game_integration() -> void:
 	_check(p0.get_resource("wood") == bolt_wood_before - int(GameConst.BALLISTA_BOLT_COST["wood"]), "每箭消耗木头 10")
 	_check(p0.get_resource("iron") == bolt_iron_before - int(GameConst.BALLISTA_BOLT_COST["iron"]), "每箭消耗铁 5")
 	_check(p0.get_resource("copper") == bolt_copper_before - int(GameConst.BALLISTA_BOLT_COST["copper"]), "每箭消耗铜 1")
+	# 九阶段调整：发射后偏差角重新随机（修复后续几发角度固定不变）
+	_check(absf(p0.ballista_aim_offset - offset_first) >= GameConst.BALLISTA_AIM_OFFSET_REROLL_MIN_DELTA and absf(p0.ballista_aim_offset) >= GameConst.BALLISTA_AIM_OFFSET_MIN and absf(p0.ballista_aim_offset) <= GameConst.BALLISTA_AIM_OFFSET_MAX, "每次发射后命中偏差角重新随机（%.1f° → %.1f°）" % [offset_first, p0.ballista_aim_offset])
+	# 九阶段调整：弩炮冷却时间在瞄准面板中体现（标题 + 第 1 行实时倒计时，装填中橙色高亮）
+	p0.cooldown = 3.4
+	game.open_aim_panel(0)
+	await process_frame
+	_check(rig0.hud._panel_title.text.find("装填中") >= 0 and rig0.hud._panel_title.text.find("3.4") >= 0, "瞄准面板标题显示装填冷却（%s）" % rig0.hud._panel_title.text)
+	var cd_row: String = String((rig0.hud._panel_rows[0] as Label).text) if rig0.hud._panel_rows.size() > 0 else ""
+	_check(cd_row.find("装填中 3.4 秒") >= 0, "瞄准面板第 1 行显示剩余装填时间（%s）" % cd_row.strip_edges())
+	rig0.hud.close_panel()
+	p0.cooldown = GameConst.BALLISTA_RELOAD_TIME
 	# 装填期间不能再次发射
 	game.open_aim_panel(0)
 	game.fire_ballista_aimed(0)
@@ -564,13 +576,29 @@ func _test_game_integration() -> void:
 	# 错误方位瞄准 → 落空、不造成伤害（重新打开面板并重新瞄准）
 	p0.cooldown = 0.0
 	game.open_aim_panel(0)
+	await process_frame
 	_check(is_equal_approx(p0.aim_bearing, 0.0) and is_equal_approx(p0.aim_elevation, 45.0), "装填重置后重开面板保持 0°/45°，不会自动对回目标")
+	_check(rig0.hud._aim_row_text(0).find("装填就绪") >= 0 and rig0.hud._panel_title.text.find("装填就绪") >= 0, "装填完成后瞄准面板显示装填就绪（标题与第 1 行）")
 	p0.aim_bearing = fposmod(p0.aim_bearing + 90.0, 360.0)
 	var hp_miss: int = p1.base_hp
+	var offset_before_miss: float = p0.ballista_aim_offset
 	game.fire_ballista_aimed(0)
 	_check(p0.cooldown >= 9.9, "落空射击同样进入装填")
+	_check(absf(p0.ballista_aim_offset - offset_before_miss) >= GameConst.BALLISTA_AIM_OFFSET_REROLL_MIN_DELTA, "落空发射后偏差角同样重新随机（%.1f° → %.1f°）" % [offset_before_miss, p0.ballista_aim_offset])
 	await _step_frames(90, 12.0)
 	_check(p1.base_hp == hp_miss, "水平方位偏差过大时弩箭落空（无伤害）")
+	# 后续发射：按重新随机的新偏差角校准，仍能命中（修复“后面几发角度固定”）
+	p0.cooldown = 0.0
+	game.open_aim_panel(0)
+	await process_frame
+	var plot3: Dictionary = rig0.hud.aim_plot_data()
+	p0.aim_bearing = fposmod(float(plot3["target_bearing"]) + p0.ballista_aim_offset, 360.0)
+	p0.aim_elevation = float(plot3["suggested"])
+	_check(bool(rig0.hud.aim_plot_data()["hit"]), "按新偏差角重新校准后预览显示可命中")
+	var hp_hit2: int = p1.base_hp
+	game.fire_ballista_aimed(0)
+	await _step_frames(90, 12.0)
+	_check(p1.base_hp == hp_hit2 - 5, "偏差角重新随机后重新校准仍可命中（后续发射不固定角度）")
 	# Lv2 应升级原有弩炮设备，而不是新建第二座
 	var upgraded_node: Node3D = p0.ballista_nodes[0]
 	game.build_ballista(0)
@@ -695,11 +723,11 @@ func _test_game_integration() -> void:
 	no_bomb_drone.take_down()
 	await process_frame
 
-	# 九阶段：多弹挂架——默认槽位 1 枚；研究后可挂 2 枚；每枚 60 伤害，两枚合计 120（等于旧版单发）
+	# 九阶段：双弹挂架——默认槽位 1 枚；研究后可挂 2 枚；每枚 60 伤害，两枚合计 120（等于旧版单发）
 	_check(p0.bomb_slots() == 1, "默认挂载槽位为 1")
 	p0.research["drone_bomb_slot"] = "done"
 	p0._refresh_research_states()
-	_check(p0.bomb_slots() == 2, "研究「无人机多弹挂架」后挂载槽位为 2")
+	_check(p0.bomb_slots() == 2, "研究「双弹挂架」后挂载槽位为 2")
 	game.produce_drone(0)
 	_complete_drone_production(p0)
 	game.mount_bomb(0)
@@ -1781,6 +1809,12 @@ func _test_phase9_world() -> void:
 	_check(after_list.size() > 3, "存活树 ≤3 棵时立刻在别处补种（3 → %d 棵）" % after_list.size())
 	_check(regrown_node != null, "补种的是新长出的树（regrown）")
 	if regrown_node != null:
+		# 九阶段调整：补种必须发生在林场附近，而不是岛屿随机位置
+		var camp_gp: Vector3 = island.lumber_camp.global_position
+		var reg_gp: Vector3 = regrown_node.global_position
+		var camp_dist: float = Vector2(reg_gp.x - camp_gp.x, reg_gp.z - camp_gp.z).length()
+		_check(camp_dist >= 3.5 and camp_dist <= GameConst.TREE_REGROW_MAX_FROM_CAMP + 0.01, "补种新树生成在林场附近（距林场 %.1f，非全岛随机）" % camp_dist)
+		_check(IslandBuilder._site_clearance(regrown_node.position, 0.9, island.building_sites, 0.0) >= 0.0, "补种新树不压占建筑/林场占位（clearance=%.2f）" % IslandBuilder._site_clearance(regrown_node.position, 0.9, island.building_sites, 0.0))
 		var early_scale: float = regrown_node.visual_root.scale.x
 		await create_timer(0.85).timeout
 		_check(regrown_node.visual_root.scale.x > early_scale and regrown_node.visual_root.scale.x >= regrown_node.base_scale.x * 0.9, "补种新树带生长动画（%.2f → %.2f）" % [early_scale, regrown_node.visual_root.scale.x])
@@ -1804,6 +1838,16 @@ func _test_phase9_aim_targets() -> void:
 	_check(not game.has_method("cycle_target"), "已删除手动切换攻击目标（cycle_target）")
 	_check(is_equal_approx(GameConst.DRONE_REMOTE_LIFETIME_MULT, 1.5), "远控存活时间系数为 1.5")
 	_check(GameConst.DRONE_BOMB_DAMAGE == 60, "每枚航弹伤害为旧版一半（60）")
+	# 九阶段调整：多弹槽位科技改名为「双弹挂架」，满槽提示同步改名
+	_check(String(GameConst.tech_def("drone_bomb_slot")["name"]) == "双弹挂架", "多弹槽位科技名称改为「双弹挂架」")
+	p0.research["drone_bomb"] = "done"
+	p0._refresh_research_states()
+	p0.drone_ready = true
+	p0.drone_bombs = 1
+	var full_hint: String = String(game.rigs[0].hud._ops_row_text(2))
+	_check(full_hint.find("双弹挂架") >= 0 and full_hint.find("无人机多弹挂架") < 0, "挂载槽位已满时提示研究「双弹挂架」（%s）" % full_hint)
+	p0.drone_bombs = 0
+	p0.drone_ready = false
 	# 弩炮：首次打开自动对准最近敌人；多敌人时给出多个瞄准单位
 	p0.research["ballista"] = "done"
 	p0._refresh_research_states()
