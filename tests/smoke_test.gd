@@ -33,6 +33,7 @@ func _run() -> void:
 	_test_autopilot_rule()
 	_test_gamepad_mapping()
 	await _test_main_menu_settings()
+	await _test_gamepad_guide_page()
 	await _test_join_screen_back()
 	await _test_game_integration()
 	await _test_elimination_layout()
@@ -1041,6 +1042,178 @@ func _test_main_menu_settings() -> void:
 	scene.queue_free()
 	await process_frame
 	# 还原用户设置文件（测试不应污染真实配置）
+	if had_settings:
+		var f := FileAccess.open(settings_path, FileAccess.WRITE)
+		if f:
+			f.store_buffer(backup)
+			f.close()
+	else:
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(settings_path))
+
+
+func _guide_text(by_btn: Dictionary, button: String) -> String:
+	if not by_btn.has(button):
+		return ""
+	var e: Dictionary = by_btn[button]
+	return "%s %s" % [String(e.get("title", "")), String(e.get("desc", ""))]
+
+
+## 十一阶段补充（二）：设置页「手柄按键介绍」分页——分页切换、手柄图（代码手绘）与 11 条功能引线说明、面板不越界、手柄/键盘操作。
+func _test_gamepad_guide_page() -> void:
+	print("-- settings gamepad guide tab --")
+	root.size = Vector2i(1440, 810)
+	await process_frame
+	var settings_path := "user://settings.cfg"
+	var had_settings := FileAccess.file_exists(settings_path)
+	var backup: PackedByteArray = FileAccess.get_file_as_bytes(settings_path) if had_settings else PackedByteArray()
+	var scene: Node = load("res://scenes/main_menu.tscn").instantiate()
+	root.add_child(scene)
+	await process_frame
+	await process_frame
+	scene._input_ready_at = 0
+	scene._open_settings()
+	await process_frame
+	await process_frame
+	var overlay: Control = scene.get_node("UI/Root/SettingsOverlay")
+	var center: Control = scene.get_node("UI/Root/SettingsOverlay/CenterPanel")
+	var title: Label = scene.get_node("UI/Root/SettingsOverlay/CenterPanel/Margin/VBox/Title")
+	var tab_basic: Button = scene.get_node_or_null("UI/Root/SettingsOverlay/CenterPanel/Margin/VBox/TabRow/TabBasicButton") as Button
+	var tab_gamepad: Button = scene.get_node_or_null("UI/Root/SettingsOverlay/CenterPanel/Margin/VBox/TabRow/TabGamepadButton") as Button
+	var guide = scene.get_node_or_null("UI/Root/SettingsOverlay/CenterPanel/Margin/VBox/GamepadPage")
+	var video_row: Control = scene.get_node_or_null("UI/Root/SettingsOverlay/CenterPanel/Margin/VBox/VideoRow") as Control
+	var three_row: Control = scene.get_node_or_null("UI/Root/SettingsOverlay/CenterPanel/Margin/VBox/ThreeRow") as Control
+	var audio_row: Control = scene.get_node_or_null("UI/Root/SettingsOverlay/CenterPanel/Margin/VBox/AudioRow") as Control
+	var hint: Control = scene.get_node_or_null("UI/Root/SettingsOverlay/CenterPanel/Margin/VBox/Hint") as Control
+	_check(tab_basic != null and tab_gamepad != null, "设置页含「基础设置」「手柄按键介绍」两个分页按钮")
+	_check(guide != null and guide is GamepadGuide, "设置页含手柄按键介绍分页（GamepadGuide 代码手绘）")
+	_check(scene.current_settings_page() == "basic", "设置默认打开基础设置分页")
+	_check(video_row != null and video_row.visible and three_row.visible and audio_row.visible and hint.visible and guide != null and not guide.visible, "基础设置分页显示原设置行、隐藏手柄页")
+	_check(tab_basic.text.find("基础设置") >= 0 and tab_gamepad.text.find("手柄按键介绍") >= 0, "分页按钮文案正确（%s / %s）" % [tab_basic.text, tab_gamepad.text])
+	_check(tab_basic.text.find("●") >= 0 and tab_gamepad.text.find("●") < 0, "当前分页「基础设置」高亮标记")
+	var tab_y_basic: float = tab_gamepad.get_global_rect().position.y
+	# 点击「手柄按键介绍」分页
+	tab_gamepad.pressed.emit()
+	await process_frame
+	await process_frame
+	_check(scene.current_settings_page() == "gamepad" and overlay.visible, "点击「手柄按键介绍」切换分页且设置页保持打开")
+	_check(guide.visible and not video_row.visible and not three_row.visible and not audio_row.visible and not hint.visible, "手柄分页显示手柄图、隐藏基础设置行")
+	_check(title.text == "手柄按键介绍", "分页标题切换为「手柄按键介绍」")
+	_check(tab_gamepad.text.find("●") >= 0 and tab_basic.text.find("●") < 0, "当前分页「手柄按键介绍」高亮标记")
+	_check(absf(tab_gamepad.get_global_rect().position.y - tab_y_basic) < 1.0, "切换分页时分页按钮不上下跳动（Δy=%.1f）" % (tab_gamepad.get_global_rect().position.y - tab_y_basic))
+	# 面板与手柄图不越界
+	var vp := Rect2(Vector2.ZERO, Vector2(1440, 810))
+	var pr: Rect2 = center.get_global_rect()
+	_check(vp.encloses(pr), "手柄分页设置面板不越出 1440×810 窗口（%s）" % str(pr))
+	_check(pr.encloses(guide.get_global_rect()), "手柄图完整位于设置面板内（%s / %s）" % [str(guide.get_global_rect()), str(pr)])
+	_check(guide.size.x >= 1079.0 and guide.size.y >= 459.0, "手柄图尺寸 1080×460（%.0f×%.0f）" % [guide.size.x, guide.size.y])
+	_check(pr.encloses(tab_gamepad.get_global_rect()) and pr.encloses(title.get_global_rect()), "分页按钮与标题位于面板内")
+	# 数据完整性：11 个有功能的按键，每个都有标题/说明；锚点与引线
+	var entries: Array = guide.callout_entries()
+	_check(guide.callout_count() == 11 and entries.size() == 11, "手柄图含 11 个有功能按键的引线说明（%d）" % entries.size())
+	var by_btn: Dictionary = {}
+	var data_ok := true
+	for e in entries:
+		var b := String(e.get("button", ""))
+		if b == "" or String(e.get("title", "")) == "" or String(e.get("desc", "")) == "":
+			data_ok = false
+		if by_btn.has(b):
+			data_ok = false
+		by_btn[b] = e
+	_check(data_ok, "每个按键的引线说明都有按钮名/标题/功能描述且不重复")
+	for b in ["LB", "左摇杆", "十字键", "BACK", "右摇杆", "RB", "A", "B", "X", "START", "RT / ZR"]:
+		_check(by_btn.has(b), "手柄图包含「%s」按键说明" % b)
+	_check(_guide_text(by_btn, "LB").find("研究所") >= 0, "LB 说明为研究所面板")
+	_check(_guide_text(by_btn, "RB").find("作战面板") >= 0, "RB 说明为作战面板")
+	_check(_guide_text(by_btn, "BACK").find("物资") >= 0, "BACK 说明为我的物资")
+	_check(_guide_text(by_btn, "START").find("暂停") >= 0, "START 说明为暂停菜单")
+	_check(_guide_text(by_btn, "A").find("确认") >= 0 and _guide_text(by_btn, "A").find("采集") >= 0 and _guide_text(by_btn, "A").find("弩炮") >= 0, "A 说明覆盖确认/采集/点击弩炮")
+	_check(_guide_text(by_btn, "B").find("关闭") >= 0 and _guide_text(by_btn, "B").find("返回") >= 0, "B 说明覆盖关闭/返回")
+	_check(_guide_text(by_btn, "X").find("航弹") >= 0 and _guide_text(by_btn, "X").find("远控") >= 0, "X 说明为远控手动投掷航弹")
+	_check(_guide_text(by_btn, "RT / ZR").find("加速") >= 0 and _guide_text(by_btn, "RT / ZR").find("×4/3") >= 0, "RT/ZR 说明为远控加速 ×4/3")
+	_check(_guide_text(by_btn, "左摇杆").find("视角") >= 0, "左摇杆说明为移动视角")
+	_check(_guide_text(by_btn, "右摇杆").find("光标") >= 0, "右摇杆说明为圆形光标")
+	_check(_guide_text(by_btn, "十字键").find("缩放") >= 0 and _guide_text(by_btn, "十字键").find("瞄准") >= 0, "十字键说明覆盖缩放/瞄准")
+	# 引线锚点：每个有引线的按键都有锚点，位于手柄图内、互不重合
+	var anchors: Dictionary = guide.anchor_points() if guide.has_method("anchor_points") else {}
+	_check(anchors.size() == 11, "11 个按键均有引线锚点（%d）" % anchors.size())
+	var anchors_ok := true
+	var anchor_vals: Array = []
+	for b in ["LB", "左摇杆", "十字键", "BACK", "右摇杆", "RB", "A", "B", "X", "START", "RT / ZR"]:
+		if not anchors.has(b):
+			anchors_ok = false
+			continue
+		var pt: Vector2 = anchors[b]
+		if pt.x < 0.0 or pt.x > guide.size.x or pt.y < 0.0 or pt.y > guide.size.y:
+			anchors_ok = false
+		for other in anchor_vals:
+			if pt.distance_to(other) < 8.0:
+				anchors_ok = false
+		anchor_vals.append(pt)
+	_check(anchors_ok, "所有按键锚点都在手柄图范围内且互不重合（%d 个）" % anchor_vals.size())
+	_check(guide.has_method("line_count") and int(guide.line_count()) == 11, "实际绘制 11 条引线（%d）" % (int(guide.line_count()) if guide.has_method("line_count") else -1))
+	# 手柄 A 激活分页按钮：焦点在 TabBasic → 切回基础设置
+	tab_basic.grab_focus()
+	scene._activate_focus()
+	await process_frame
+	await process_frame
+	_check(scene.current_settings_page() == "basic" and video_row.visible and not guide.visible, "手柄 A 激活分页按钮：切回基础设置")
+	_check(center.get_global_rect().size.x <= 720.0 and center.get_global_rect().size.y <= 610.0, "基础设置分页恢复 700×590 面板（%.0f×%.0f）" % [center.get_global_rect().size.x, center.get_global_rect().size.y])
+	# 十字键左右在分页按钮上切换分页
+	tab_basic.grab_focus()
+	var dpad_right := InputEventJoypadButton.new()
+	dpad_right.button_index = JOY_BUTTON_DPAD_RIGHT
+	dpad_right.pressed = true
+	scene._unhandled_input(dpad_right)
+	await process_frame
+	await process_frame
+	_check(scene.current_settings_page() == "gamepad" and guide.visible, "十字键→在分页按钮上切换到手柄按键介绍")
+	_check(root.gui_get_focus_owner() == tab_gamepad, "切换后焦点落在「手柄按键介绍」分页按钮")
+	var dpad_left := InputEventJoypadButton.new()
+	dpad_left.button_index = JOY_BUTTON_DPAD_LEFT
+	dpad_left.pressed = true
+	scene._unhandled_input(dpad_left)
+	await process_frame
+	await process_frame
+	_check(scene.current_settings_page() == "basic" and not guide.visible, "十字键←切回基础设置")
+	_check(root.gui_get_focus_owner() == tab_basic, "切回后焦点落在「基础设置」分页按钮")
+	# 手柄 A 打开手柄页，手柄 B 关闭设置
+	tab_gamepad.grab_focus()
+	scene._activate_focus()
+	await process_frame
+	await process_frame
+	_check(scene.current_settings_page() == "gamepad" and guide.visible, "手柄 A 打开手柄按键介绍页")
+	var joy_b := InputEventJoypadButton.new()
+	joy_b.button_index = JOY_BUTTON_B
+	joy_b.pressed = true
+	scene._unhandled_input(joy_b)
+	await process_frame
+	_check(not overlay.visible, "手柄 B 从手柄按键介绍页关闭设置")
+	# 重新打开默认基础设置页；切到手柄页后 Esc 关闭
+	scene._open_settings()
+	await process_frame
+	_check(scene.current_settings_page() == "basic" and video_row.visible and not guide.visible, "重新打开设置默认回到基础设置分页")
+	await process_frame
+	tab_gamepad.pressed.emit()
+	await process_frame
+	await process_frame
+	_check(scene.current_settings_page() == "gamepad", "再次点击分页进入手柄按键介绍")
+	var esc_down := InputEventKey.new()
+	esc_down.keycode = KEY_ESCAPE
+	esc_down.pressed = true
+	scene._unhandled_input(esc_down)
+	await process_frame
+	_check(not overlay.visible, "手柄页按 Esc 关闭设置")
+	# 回归：基础设置页滑条仍可调
+	scene._open_settings()
+	await process_frame
+	await process_frame
+	var slider: HSlider = scene.get_node("UI/Root/SettingsOverlay/CenterPanel/Margin/VBox/AudioRow/VolumeSlider")
+	slider.value = 42.0
+	_check(int(round(float(scene._settings["volume"]) * 100.0)) == 42, "新增分页后基础设置音量滑条仍可用")
+	scene._close_settings()
+	root.remove_child(scene)
+	scene.queue_free()
+	await process_frame
 	if had_settings:
 		var f := FileAccess.open(settings_path, FileAccess.WRITE)
 		if f:

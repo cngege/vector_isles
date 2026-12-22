@@ -1,4 +1,4 @@
-[gd_scene load_steps=11 format=3]
+[gd_scene load_steps=12 format=3]
 
 [ext_resource type="Script" path="res://scripts/ui/main_menu.gd" id="1_menu"]
 [ext_resource type="Script" path="res://scripts/ui/ui_backdrop.gd" id="2_backdrop"]
@@ -8,6 +8,7 @@
 [ext_resource type="ArrayMesh" path="res://assets/env/deco_island_mesh.tres" id="6_isle"]
 [ext_resource type="StandardMaterial3D" path="res://assets/env/deco_island_material.tres" id="7_islemat"]
 [ext_resource type="Texture2D" path="res://icon.svg" id="8_logo"]
+[ext_resource type="Script" path="res://scripts/ui/gamepad_guide.gd" id="9_guide"]
 
 [sub_resource type="StyleBoxFlat" id="CardStyle"]
 content_margin_left = 30.0
@@ -290,8 +291,8 @@ theme_override_constants/margin_right = 6
 theme_override_constants/margin_bottom = 6
 
 [node name="VBox" type="VBoxContainer" parent="UI/Root/SettingsOverlay/CenterPanel/Margin"]
-theme_override_constants/separation = 16
-alignment = 1
+theme_override_constants/separation = 10
+alignment = 0
 
 [node name="Title" type="Label" parent="UI/Root/SettingsOverlay/CenterPanel/Margin/VBox"]
 text = "设置"
@@ -302,6 +303,20 @@ theme_override_colors/font_outline_color = Color(0.20, 0.23, 0.28, 1)
 theme_override_constants/outline_size = 8
 
 [node name="Sep1" type="HSeparator" parent="UI/Root/SettingsOverlay/CenterPanel/Margin/VBox"]
+
+[node name="TabRow" type="HBoxContainer" parent="UI/Root/SettingsOverlay/CenterPanel/Margin/VBox"]
+theme_override_constants/separation = 14
+alignment = 1
+
+[node name="TabBasicButton" type="Button" parent="UI/Root/SettingsOverlay/CenterPanel/Margin/VBox/TabRow"]
+custom_minimum_size = Vector2(200, 46)
+text = "基础设置"
+theme_override_font_sizes/font_size = 22
+
+[node name="TabGamepadButton" type="Button" parent="UI/Root/SettingsOverlay/CenterPanel/Margin/VBox/TabRow"]
+custom_minimum_size = Vector2(260, 46)
+text = "手柄按键介绍"
+theme_override_font_sizes/font_size = 22
 
 [node name="VideoRow" type="HBoxContainer" parent="UI/Root/SettingsOverlay/CenterPanel/Margin/VBox"]
 theme_override_constants/separation = 16
@@ -352,6 +367,17 @@ text = "设置会自动保存，下次启动生效"
 horizontal_alignment = 1
 theme_override_font_sizes/font_size = 15
 theme_override_colors/font_color = Color(0.74, 0.82, 0.78, 0.9)
+
+[node name="Spacer" type="Control" parent="UI/Root/SettingsOverlay/CenterPanel/Margin/VBox"]
+size_flags_vertical = 3
+mouse_filter = 2
+
+[node name="GamepadPage" type="Control" parent="UI/Root/SettingsOverlay/CenterPanel/Margin/VBox"]
+visible = false
+custom_minimum_size = Vector2(1080, 460)
+size_flags_horizontal = 4
+mouse_filter = 2
+script = ExtResource("9_guide")
 
 [node name="Sep2" type="HSeparator" parent="UI/Root/SettingsOverlay/CenterPanel/Margin/VBox"]
 

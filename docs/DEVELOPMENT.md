@@ -55,7 +55,7 @@ addons/ziva_agent/       编辑器 AI 插件，不参与游戏运行；无需修
 
 ## 6. 测试规范
 
-- 测试入口：`tests/smoke_test.gd`，SceneTree 脚本，不依赖渲染；当前 **644** 断言。
+- 测试入口：`tests/smoke_test.gd`，SceneTree 脚本，不依赖渲染；当前 **698** 断言。
 - 固定种子/注入随机：岛布局用固定 RNG seed；自动飞控用 `lost_roll` 注入；避免真实手柄依赖。
 - 新测试失败要修到 green；不要通过放宽断言掩盖逻辑错误（尤其是数值/冷却/可见性）。
 - 4 人分屏/紧凑 HUD 需要断言面板不越界、关键控件可见。
@@ -82,6 +82,8 @@ addons/ziva_agent/       编辑器 AI 插件，不参与游戏运行；无需修
 - 十一阶段补充（悬停高亮）：`FacilityHighlight`（`buildings.gd::_attach_highlight` 在弩炮/林场/矿场构建时挂 `Highlight` 子节点，须在 `Visibility.apply_layers` 之前）+ `GameManager.update_hover/clear_hover/hover_facility` + `PlayerRig._update_hover/_clear_hover` + `PlayerHUD.HoverOutline`（`_update_hover_outline`）。
   **不要再试「复制建筑网格 + 反向外壳」做描边**：项目剪纸网格绕序不统一（`_paper_box` 与 `_paper_cone` 相反、纸感材质 `cull_disabled`），外壳会盖住建筑正面变成整栋金色；现在的做法是 HUD 按纸片网格投影凸包画三层轮廓线（`HoverOutline._draw`），建筑本体不变色。
   悬停时 `FacilityHighlight.set_active(true)` 会隐藏设施顶层名称标签并由 `Prompt` 接替，清除时恢复；`update_hover` 的半径常量在 `GameConst.HOVER_RADIUS_*`；光环参数 `HOVER_RING_*`；描边颜色 `HOVER_OUTLINE_*`；新增可交互设施时需同步：`Buildings` 挂 Highlight、`GameManager.update_hover` 判定、`GameConst.HOVER_*` 常量。
+- 十一阶段补充（二）：设置页分页在 `scenes/main_menu.tscn`（`TabRow/TabBasicButton|TabGamepadButton`、`GamepadPage` 引用 `scripts/ui/gamepad_guide.gd`）与 `scripts/ui/main_menu.gd`（`_switch_settings_page`/`_update_tab_styles`/`current_settings_page`；`PANEL_HALF_BASIC/GAMEPAD`；`_open_settings` 默认基础页；焦点在分页按钮时十字键左右切页，否则仍调滑条）。
+  `GamepadGuide`（`scripts/ui/gamepad_guide.gd`）为纯 `_draw()` 代码手绘（无图片素材；M4 子代理做截图视觉复核并给出修改点：RT 锚点、X 引线走顶部通道、BACK/START 字号、显式换行、机身比例、分页固定顶边）；改按键功能/文案时同步改 `CALLOUTS`（11 项：LB/左摇杆/十字键/BACK/右摇杆/RB/A/B/X/START/RT / ZR）与测试 `_test_gamepad_guide_page` 的关键词断言；锚点用 `anchor_points()`、引线数 `line_count()`；预览 `tests/preview_gamepad_guide.tscn`。手柄分页面板 1180×750、基础页 700×590（两页共用顶边 offset_top=-375，VBox 顶对齐 + Spacer，切换时分页按钮不跳动；1440×810 窗口内）；新增设置行请放在基础页分组，不要破坏 `VideoRow/ThreeRow/AudioRow/FullscreenCheck/ThreeLayoutButton/BackButton` 节点路径。
 - `GameConst.BUILDING_SITES` 与 `IslandBuilder._reserved_sites()`：建筑占位防重叠；新增固定建筑必须同时加占位半径。
 - `PlayerState`：资源、研究、弩炮/瞄准、NPC、无人机/程序、发电厂、统计。
 

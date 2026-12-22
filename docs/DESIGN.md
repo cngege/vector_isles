@@ -42,7 +42,8 @@ main_menu.tscn ──(开始游戏)──> join_screen.tscn ──(≥2 人且�
 | `projectile.gd` | 弩箭抛物线（时长/弧高可参数化） | 可被拦截（`intercept()`）；命中爆炸+回调 |
 | `player_rig.gd` | 每玩家相机（放大 1.5×，可缩放到 2.2）、手柄圆形光标、屏幕震动、输入状态机（含瞄准面板与无人机引爆、面板长按连发、`click_world` 采集/点弩炮） | 状态机：菜单 > 面板 > 无人机遥控（含引爆）> 常规；F/X 不再打开瞄准面板 |
 | `player_hud.gd` | 简化左上角信息（仅岛名+血条）、物资面板（合并资源/研究/NPC/弩炮/苍穹/发电厂/无人机状态/自动起飞）、研究/作战（8 行）/瞄准面板（含弹道预览）、30×30 雷达屏、低血量红框、受击闪屏、紧凑模式、按设备按键提示、淘汰观战模式、**悬停描边层 `HoverOutline`（屏幕空间凸包三层金描边）** | 每个 HUD 位于该玩家的 SubViewport 内 |
-| `main_menu.gd` | 主菜单（左选项/右 Logo）与设置页（全屏 / 三人分屏切换 / 主音量，`GameSettings` 持久化） | 设置改动即时生效并保存 |
+| `main_menu.gd` | 主菜单（左选项/右 Logo）与设置页（**基础设置 / 手柄按键介绍两分页**；全屏 / 三人分屏切换 / 主音量；`GameSettings` 持久化） | 设置改动即时生效并保存；分页切换时面板 700×590 ↔ 1180×750 |
+| `gamepad_guide.gd` | `GamepadGuide`：设置页「手柄按键介绍」的代码手绘页面（Xbox 布局手柄 + 11 条引线功能说明 + 未用键灰显 + Switch Pro 底注；`CALLOUTS` 数据接口） | 纯 `_draw()`，无外部图片；1080×460；主代理代码实现 + M4 子代理视觉复核迭代 |
 
 ## 3. 可见性模型（normative）
 
@@ -238,13 +239,13 @@ researching --(研究所被摧毁)--> available（进度取消）
 
 ## 12. 确定性验证
 
-`tests/smoke_test.gd`（headless `--script`，当前 **644 项断言**）覆盖：集结规则、资源/研究状态机、研究所摧毁与修复、
+`tests/smoke_test.gd`（headless `--script`，当前 **698 项断言**）覆盖：集结规则、资源/研究状态机、研究所摧毁与修复、
 随机岛屿/资源刷新、可见性规则、共享环境资源、NPC 刷新上限与最后一名补充、**NPC 导航网格/寻路路径/6 名 NPC 分散站位**、
 弩炮研究门槛与 5/10 伤害、弩炮瞄准面板/弹道预览数据/命中与落空/从设备位置发射、**九阶段多目标瞄准单位/长按快速调角/重开面板不刷新角度/每次发射后偏差角重新随机并按新偏移重新命中/瞄准面板装填冷却显示与就绪态（标题不重复）**、
 无人机生产/航弹/自动飞控 50% 成功失败（注入 lost_roll）/远控雷达 900 格与设备像素/**九阶段雷达己方薄荷绿标记与图例/不自动投弹/手动逐枚投掷/36 秒存活/双弹挂架 60×2 伤害/科技显示名「双弹挂架」**、
 **树木缩小/耗尽/≤3 棵在林场附近补种（生长动画+距离/净空断言）**、**十阶段：按颜色预置岛名随机且不重复（12 组种子+实际对局）/红蓝不同名/手柄断开仅对应玩家显示断连提示（文案/居中/小幅循环缩放/重连隐藏/4 人隔离）/NPC 剪纸小人结构保留**、
 **十一阶段：研究/作战面板长按连续快速切换（延迟内不重复/按住加速/到底夹紧/松开停止/短按 1 行）；NPC 每次点击只调 1 名（闲置优先、跨工种调拨两个方向、全部已在该工种、目标保持工种）；取消 F 热键+点击弩炮设施打开瞄准面板（鼠标与手柄圆形光标、判定半径、远处不触发）；自动飞控 50% + 自动起飞开关（未研究/非自动拒绝、预挂弹、生产完成自动发射、关闭不发射、已就绪立刻起飞、切回远控不生效）；三人分屏等面积三列面积/尺寸/铺满断言、等尺寸居中（同宽同高/垂直居中/右侧列/左侧半高）、背景层存在与铺满/位于下层、切回移除、设置读写持久化、新对局读取、淘汰重排、设置页按钮切换与文本/持久化、窄视口紧凑面板不越界**、
-**十一阶段补充（悬停高亮）：林场/矿场/弩炮 Highlight 只含光环+提示（不复制网格做金色外壳）、描边层位于 HUD 文字/面板之下且不拦鼠标、悬停时原名标签隐藏并在切换/清除/淘汰后恢复、提示位于原名标签上方、光环半径/半宽/未受光材质与层级、悬停切换与半径边界、凸包投影≥3 点且包围设施/位于视口内/不覆盖本体、仅自己岛不串玩家、键鼠真实鼠标事件端到端、手柄圆形光标端到端、开面板清除、升级重建后重新高亮、淘汰清除、光环/提示呼吸脉冲**、
+**十一阶段补充（二）（设置页手柄按键介绍）：设置页两个分页按钮存在与初始高亮；默认基础页显示原设置行、隐藏手柄页；点击切到手柄页（标题/高亮/内容切换/面板 700×590↔1180×750/分页按钮不跳动/1440×810 内不越界/手柄图 1080×460）；11 条 callout 数据完整且有功能关键词（LB/RB/BACK/START/A/B/X/RT·ZR/左摇杆/右摇杆/十字键）；11 个锚点在控件范围内且互不重合、实际绘制 11 条引线；手柄 A 激活分页按钮切回、十字键左右在分页按钮上切换且焦点跟随、手柄 A/B/Esc 开关设置、重开默认基础页、基础页音量滑条回归可用**、
 苍穹 15 秒冷却与升级（11 秒）/手动装填与弹药消耗/拦截无人机与弩箭、低血量与受击反馈、**按键提示按设备区分**、**手柄 A 点击菜单/开关/暂停菜单**、
 淘汰缩略与游戏结束画面、结算画面、主菜单左右布局与设置页、**屏幕震动/缩放上限/伤害飘字**、
 暂停菜单、相机 1.5×、分屏/HUD 归属、**建筑占位多种子不重叠**、**矿脉无限可采 / 树木有限+≤3 棵自动补种**、
@@ -318,8 +319,11 @@ researching --(研究所被摧毁)--> available（进度取消）
 
 - 场景采用左选项 / 右 Logo 布局：左侧半透明面板放「开始游戏 / 设置 / 退出游戏」与版本号，
   右侧大号「矢量群岛 / 飞控战争 / VECTOR ISLES」。
-- 设置页覆盖在主菜单上：全屏 CheckButton、**三人分屏 ThreeLayoutButton（三阶段后新增；点击在「等面积三列」/「等尺寸居中 + 背景填充」间切换）**、主音量 HSlider（0-100）与数值 Label；修改即时应用并写入
+- 设置页覆盖在主菜单上：**顶部两个分页**——「基础设置」（全屏 CheckButton、三人分屏 ThreeLayoutButton、主音量 HSlider 与数值 Label）与「手柄按键介绍」（`GamepadGuide` 手绘手柄 + 引线功能说明）；修改即时应用并写入
   `user://settings.cfg`（`ConfigFile`，`video/fullscreen`、`video/three_player_layout` 与 `audio/volume`；统一经 `GameSettings` 读写）。
+- 分页：`UI/Root/SettingsOverlay/CenterPanel/Margin/VBox/TabRow/TabBasicButton|TabGamepadButton`（`main_menu.gd::_switch_settings_page`）：隐藏/显示基础行（VideoRow/ThreeRow/AudioRow/Hint）与 `GamepadPage`，标题在「设置 / 手柄按键介绍」间切换，面板尺寸在 700×590 ↔ 1180×750 间切换（VBox 间距 16 ↔ 10），活动分页按钮金色 + `● ` 前缀、非活动变暗；`_open_settings` 默认回到基础设置并聚焦 FullscreenCheck；`_close_settings`/Esc/B 关闭。
+  分页操作：鼠标点击；焦点在分页按钮时 ←→ / 手柄十字键左右切换（`_unhandled_input` 特判，切后焦点跟随到新分页按钮；焦点不在分页按钮时十字键左右仍调主音量滑条）；回车/手柄 A 激活（`_activate_focus` 复用 BaseButton 分支）。
+- 手柄按键介绍页：`scripts/ui/gamepad_guide.gd`（`class_name GamepadGuide extends Control`，1080×460，**代码手绘**（纯 `_draw()`，无外部图片；M4 子代理做视觉复核迭代））：Xbox 布局手柄（左摇杆/十字键/右摇杆/ABXY/LB/RB/LT/RT/BACK/START/Guide），11 个有功能按键各带锚点圆点 + 引线 + 标题/说明文字块（数据 `CALLOUTS`，`callout_entries()/callout_count()/anchor_points()/line_count()` 供测试）；未用 Y/LT 灰色不引线；底部注明 Switch Pro 自动交换 AB/XY。`tests/preview_gamepad_guide.tscn` 可单独预览。
 - 应用方式：`DisplayServer.window_set_mode`（headless 下跳过）+ `AudioServer` 主总线音量/静音；三人分屏方案由 `GameManager._ready` 读取，`set_three_player_layout(mode)` 可即时重建布局并写回设置。
 
 
@@ -648,6 +652,23 @@ researching --(研究所被摧毁)--> available（进度取消）
   - `click_world` 先 `_try_click_ballista`（有弩炮且点击点与最近建造弩炮设备的水平距离 ≤ `BALLISTA_CLICK_RADIUS=4.8` → `open_aim_panel`），否则 `order_gather`；点击远处/半径外不触发，仍为采集。
   - HUD 键鼠提示改为「左键或 1/2/3 采集（每按一次调 1 名 NPC）· Q 造弩炮 · 点击弩炮设施 瞄准发射 · R 研究所 · T 作战面板」；手柄提示改为「A 采集/点击弩炮 · LB 研究所 · RB 作战」；`fire` 按键名（F/X）保留给远控投弹与按键提示测试。
 - **已知取舍/边界**：三人分屏方案在设置页切换（不在对局中）；自动起飞不带自动生产/自动挂弹（可预挂弹）；未挂弹自动起飞会浪费一架；NPC 初始/新刷新仍自动采集最近资源（真正闲置只在被停止/目标失效时出现），但每次点击「优先闲置、否则跨工种调拨」的规则保证可手动配比；点击弩炮用水平距离近似（非精确模型拾取）。
+
+### 37.1 十一阶段补充（二）：设置页「手柄按键介绍」分页（代码手绘 + M4 视觉复核）
+
+- 需求（`docs/REQUIREMENTS-phase11.md` 补充二）：设置菜单内部加分页「手柄按键介绍」；画一个手柄；游戏中有对应功能的按钮用文字表述功能（如 A 键从按钮处画一条线到旁边再写功能）；用户指定绘制方式为网上找图或 MiniMax M4 子代理绘制。实际执行：两次派 M4 子代理绘制均因调研超时未落盘（零产出），改由主代理按同一规格用纯 GDScript `_draw()` 代码手绘，并让 M4 子代理做两轮截图视觉复核（首轮指出 RT 锚点悬空、X 引线交叉、BACK/START 字号过小、折行、造型偏方、分页跳 150px；逐项修正后二轮复核确认可接受）。未使用网络图片（避免版权/来源不明素材）。
+- 设置页改造（`scenes/main_menu.tscn` + `scripts/ui/main_menu.gd`）：
+  - `VBox` 在 `Sep1` 后插入 `TabRow`（`TabBasicButton`「基础设置」200×46、`TabGamepadButton`「手柄按键介绍」260×46）；`Hint` 后插入 `GamepadPage`（`ExtResource("9_guide")` = `gamepad_guide.gd`，`custom_minimum_size=1080×460`、`size_flags_horizontal=4` 居中、默认隐藏）。
+  - 保留原有 `VideoRow/ThreeRow/AudioRow/FullscreenCheck/ThreeLayoutButton/BackButton` 节点路径不变（测试/脚本依赖）；基础分页仍显示原三行 + Hint。
+  - `_switch_settings_page(page)`：基础页 ↔ 手柄页切换；隐藏/显示基础行与 `GamepadPage`；标题 `设置` ↔ `手柄按键介绍`；`CenterPanel` offsets 在 700×590（`PANEL_HALF_BASIC`）↔ 1180×750（`PANEL_HALF_GAMEPAD`）间切换，VBox 间距 16 ↔ 10；`_update_tab_styles()` 活动分页金色 + `● ` 前缀、非活动变暗。
+  - 操作：鼠标点击分页；焦点在分页按钮时键盘 ←→ 或手柄十字键左右切换（`_unhandled_input` 特判并让焦点跟到新分页按钮；否则十字键左右仍调主音量滑条）；回车 / 手柄 A 经 `_activate_focus` 激活分页按钮；`_open_settings` 默认回到基础页并聚焦 `FullscreenCheck`；Esc / 手柄 B 关闭；`current_settings_page()` 供测试。
+- 手柄图（`scripts/ui/gamepad_guide.gd`，主代理代码绘制，**全部 `_draw()` 代码手绘，无外部图片/生成图**）：
+  - 1080×460 设计；Xbox 布局手柄（左摇杆左上、十字键左下、右摇杆右下、ABXY 菱形右上、LB/RB 肩键、LT/RT 扳机、BACK/START 椭圆、中央 Guide、左右握把），深紫底 + 薄荷描边 + 金/薄荷/纸白点缀、圆角平涂、厚阴影，与项目卡通 UI 一致；未使用按键（Y/LT/Guide）灰色不引线。
+  - 11 个有功能按键各有锚点圆点 + 引线（深色底 + 金色/薄荷线）+ 标题/说明文字块，数据 `CALLOUTS`（button/title/desc）：
+    LB 研究所面板；左摇杆 移动视角（面板选择）；十字键 缩放/选择/瞄准（长按快调）；BACK 我的物资；右摇杆 圆形光标（A 采集/点击弩炮）；
+    RB 作战面板；A 确认/采集/点击弩炮（加入准备、菜单确认、面板执行/发射、每按派 1 名 NPC）；B 关闭/取消/返回；X 手动投掷航弹（远控中）；START 暂停菜单（集结返回/结算返回）；RT / ZR 远控加速 ×4/3。
+  - 底注「图示为 Xbox 布局 · Switch Pro 自动交换 AB/XY（按手柄上印刷字母对应）· 灰色按键暂未使用」；`callout_entries()` / `callout_count()` / `anchor_points()` / `line_count()` 供 smoke 断言；`tests/preview_gamepad_guide.tscn` 单独预览。
+  - 视觉复核：M4 子代理用 `read_image` 复核两轮（手柄可辨识度、按键字母、11 条引线不交叉/不压字、文字不溢出、分页按钮位置）；主代理在设置页内截图并纳入 `docs/screenshots/gamepad_guide.png`、`gamepad_guide_preview.png`、`settings.png`。
+- 已知边界：手柄图是静态自定义绘制（不含动态按键反馈/设备检测高亮）；Switch Pro 仅以底注说明按物理位置交换 AB/XY；手柄分页在 1440×810 下完整显示，更小窗口（如 1152×648）可能超出面板，主菜单面向项目固定 1440×810 窗口。
 
 
 
