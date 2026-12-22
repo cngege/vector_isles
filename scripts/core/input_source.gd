@@ -130,6 +130,12 @@ func boost_held() -> bool:
 
 ## 九阶段：弩炮瞄准长按输入（持续按住状态，非边沿）。返回 (水平, 垂直)：左/上 = -1，右/下 = +1。
 func aim_hold_vector() -> Vector2i:
+	return nav_hold_vector()
+
+
+## 十一阶段：面板长按导航输入（持续按住状态，非边沿）。返回 (水平, 垂直)：左/上 = -1，右/下 = +1。
+## 键盘：W/S/↑/↓（垂直）与 A/D/←/→（水平）；手柄：十字键或左摇杆。
+func nav_hold_vector() -> Vector2i:
 	var side := 0
 	var vert := 0
 	if kind == "keyboard":

@@ -55,7 +55,7 @@ addons/ziva_agent/       编辑器 AI 插件，不参与游戏运行；无需修
 
 ## 6. 测试规范
 
-- 测试入口：`tests/smoke_test.gd`，SceneTree 脚本，不依赖渲染；当前 **466** 断言。
+- 测试入口：`tests/smoke_test.gd`，SceneTree 脚本，不依赖渲染；当前 **561** 断言。
 - 固定种子/注入随机：岛布局用固定 RNG seed；自动飞控用 `lost_roll` 注入；避免真实手柄依赖。
 - 新测试失败要修到 green；不要通过放宽断言掩盖逻辑错误（尤其是数值/冷却/可见性）。
 - 4 人分屏/紧凑 HUD 需要断言面板不越界、关键控件可见。
@@ -73,6 +73,12 @@ addons/ziva_agent/       编辑器 AI 插件，不参与游戏运行；无需修
 - 十阶段：`GameConst.ISLAND_NAMES_BY_SLOT`（按蓝/红/绿/黄各 3 个主题岛名）与 `GameConst.pick_island_name(index, used, rng)`；`GameManager._used_island_names` 记录本局已用名——改岛名/加颜色时必须保持颜色池互不重叠与去重。
 - 十阶段：手柄断连提示由 `GameManager._on_joy_connection_changed`（连接 `Input.joy_connection_changed`）→ `PlayerHUD.set_controller_disconnected()`；HUD 最上层 `DisconnectOverlay` + `_tick_disconnect_pulse(delta)`；文案/缩放常量在 `GameConst.CONTROLLER_DISCONNECT_*`；只影响 `kind=="gamepad"` 且 `joy_device` 匹配的玩家。
 - 十阶段：瞄准面板标题固定「弩炮瞄准」，冷却进度只在内容第 1 行（`_aim_row_text(0)`）与橙色高亮；不要再把冷却加回标题。
+- 十一阶段：全局设置统一走 `GameSettings`（`scripts/core/game_settings.gd`）：`load_all/save_all`，新增 `video/three_player_layout`（`equal_area` 默认 / `equal_size`）；主菜单 `ThreeRow/ThreeLayoutButton` 切换，对局 `GameManager._ready` 读取，`set_three_player_layout(mode)` 可即时重建并写回。
+- 十一阶段：`GameManager._make_player_box(n==3)` 分 `_make_three_equal_area_box`（三列等宽）/ `_make_three_equal_size_box`（左列上下两人 + 右列 `ThirdColumn` 内第三人锚点 `top=0.25/bottom=0.75`、`offset_bottom=-2` 垂直居中）；`_apply_layout` 先重置所有 cell 锚点；等尺寸模式由 `_add_three_centered_backdrop()` 在 `_layout_root` 最底层加 `ThreeCenteredBackdrop`（`UIBackdrop` 深紫星光）；淘汰后 `alive_cells<3` 自动回普通布局。
+- 十一阶段：面板长按连发在 `PlayerRig._tick_panel_nav_hold(delta)`（`PANEL_NAV_HOLD_*`：0.35s 延迟、8→18 行/秒）；`PlayerInputSource.nav_hold_vector()` 为持续按住方向（`aim_hold_vector()` 委托它）；短按边沿仍由 `nav_vector()` 处理；不要把它并进 `nav_vector()`（否则短按会重复）。
+- 十一阶段：弩炮点击入口 `GameManager.click_world(index, point)`（鼠标 `_mouse_click_gather` 与手柄光标 `PlayerRig._actions gather` 共用）→ `_try_click_ballista`（最近建造的弩炮节点水平距离 ≤ `BALLISTA_CLICK_RADIUS=4.8`）→ `open_aim_panel`，否则 `order_gather`；F/X 热键只保留给远控无人机手动投弹，不再打开瞄准面板。
+- 十一阶段：NPC 分配在 `GameManager.order_gather`：`Worker.is_idle()/is_mining()/is_chopping()` 判定；闲置优先 → 无闲置从另一工种调拨 1 名 → 都没有则提示不重复指派；1/2/3 键走 `order_gather_nearest` → `order_gather`；`Worker._tick_move` 目标失效时按原 `res_type` 保持工种。
+- 十一阶段：自动起飞 = `PlayerState.drone_auto_launch` + `drone_produced` 信号 → `GameManager._on_drone_produced` / `_try_auto_launch`；`toggle_auto_launch(index)` 为作战面板第 6 行（作战面板 8 行：0 弩炮/1 生产/2 挂弹/3 飞控/4 发射/5 自动起飞/6 装填拦截弹/7 编写程序）；`mount_bomb` 已允许生产前/生产中预挂；自动飞控 `AUTOPILOT_LOST_CHANCE=0.5`。
 - `GameConst.BUILDING_SITES` 与 `IslandBuilder._reserved_sites()`：建筑占位防重叠；新增固定建筑必须同时加占位半径。
 - `PlayerState`：资源、研究、弩炮/瞄准、NPC、无人机/程序、发电厂、统计。
 

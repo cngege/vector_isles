@@ -54,6 +54,21 @@ func stop() -> void:
 	state = State.IDLE
 
 
+## 十一阶段：是否闲置（无目标、未分配工作）。
+func is_idle() -> bool:
+	return state == State.IDLE or target_node == null or not is_instance_valid(target_node)
+
+
+## 十一阶段：当前是否在挖矿（前往矿场/矿场内/矿场出口）。
+func is_mining() -> bool:
+	return target_mine and not is_idle()
+
+
+## 十一阶段：当前是否在砍树（前往树木/采集树木）。
+func is_chopping() -> bool:
+	return not target_mine and not is_idle()
+
+
 func die() -> void:
 	if not _alive:
 		return
@@ -289,7 +304,9 @@ func _tick_move(delta: float) -> void:
 			gather_timer = GameConst.MINE_GATHER_TIME
 		return
 	if not is_instance_valid(target_node) or not target_node.is_harvestable():
-		_find_next(-1)
+		# 十一阶段：目标被其他 NPC 采完时保持原工种（砍树继续找树，不擅自改去挖矿）
+		var wanted: int = target_node.res_type if is_instance_valid(target_node) else -1
+		_find_next(wanted)
 		return
 	var slot := slot_position()
 	if _move_toward(slot, delta):

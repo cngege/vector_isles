@@ -5,6 +5,8 @@ extends Node
 signal changed
 signal eliminated(player)
 signal research_completed(tech_id)
+## 十一阶段：无人机主体生产完成（供「自动起飞」在完成后自动发射）
+signal drone_produced
 
 
 var index := 0
@@ -59,6 +61,8 @@ var drone_has_bomb: bool:
 	get:
 		return drone_bombs > 0
 var drone_controller := ""
+## 十一阶段：自动飞控「自动起飞」开关（研究自动飞控并选择自动飞控后可用；生产完成后自动发射）
+var drone_auto_launch := false
 var drone: Node = null
 var drone_production_timer := 0.0
 var drone_production_total := 0.0
@@ -129,6 +133,8 @@ func _process(delta: float) -> void:
 				drone_production_fuel_acc = 0.0
 				drone_production_stalled = false
 				emit_changed()
+				# 十一阶段：通知管理器（自动起飞开关开启时自动发射）
+				drone_produced.emit()
 	if current_research != "":
 		_tick_research(delta)
 

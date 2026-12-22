@@ -44,6 +44,7 @@ var _flash_time := 0.0
 var _hit_time := 0.0
 var _low_hp_time := 0.0
 var _compact := false
+var _compact_vp := Vector2.ZERO
 var _spectator_mode := false
 
 const PANEL_RESOURCES := "resources"
@@ -274,16 +275,18 @@ func _process(delta: float) -> void:
 func _apply_compact() -> void:
 	var vp: Vector2 = get_viewport_rect().size
 	var compact := vp.x > 1.0 and vp.y > 1.0 and minf(vp.x, vp.y) < 560.0
-	if compact == _compact:
+	# 十一阶段：视口尺寸变化也要重新排版（三人等面积列宽 477 时面板需按视口收窄，避免左右越界）
+	if compact == _compact and vp.is_equal_approx(_compact_vp):
 		return
 	_compact = compact
+	_compact_vp = vp
 	if _hint:
 		_hint.visible = not compact
 	if _top_panel:
 		_top_panel.custom_minimum_size = Vector2(260 if compact else 300, 0)
 	if _panel:
-		var hw: float = 240.0 if compact else 290.0
-		var hh: float = 185.0 if compact else 250.0
+		var hw: float = minf(240.0 if compact else 290.0, maxf(150.0, vp.x * 0.5 - 6.0))
+		var hh: float = minf(185.0 if compact else 250.0, maxf(120.0, vp.y * 0.5 - 6.0))
 		_panel.offset_left = -hw
 		_panel.offset_right = hw
 		_panel.offset_top = -hh
@@ -655,7 +658,7 @@ func _row_count(mode: String) -> int:
 		PANEL_RESEARCH:
 			return GameConst.RESEARCH_TECHS.size()
 		PANEL_OPS:
-			return 7
+			return 8
 		PANEL_AIM:
 			return 4
 		PANEL_PROGRAM:
@@ -971,11 +974,14 @@ func _resources_row_text(i: int) -> String:
 		6:
 			if state.drone != null and is_instance_valid(state.drone):
 				return "无人机：执行中（%s）" % _controller_label(state.drone.controller)
+			var auto_takeoff: bool = state.drone_auto_launch and state.drone_controller == "auto"
 			if state.drone_production_timer > 0.0:
 				if state.drone_production_stalled:
 					return "无人机：生产暂停（缺少木头）"
-				return "无人机：生产中 · 还需 %.0f 秒（木头 -1/秒）" % state.drone_production_timer
+				return "无人机：生产中 · 还需 %.0f 秒（木头 -1/秒）%s" % [state.drone_production_timer, " · 完成后自动起飞" if auto_takeoff else ""]
 			if state.drone_ready:
+				if auto_takeoff:
+					return "无人机：已生产 · 自动起飞已开启"
 				return "无人机：已生产，待挂弹/发射"
 			return "无人机：未生产"
 		_:
@@ -990,7 +996,7 @@ func _resources_row_text(i: int) -> String:
 func _controller_label(controller: String) -> String:
 	match controller:
 		"auto":
-			return "自动（70% 飞丢）"
+			return "自动（50% 飞丢）"
 		"remote":
 			return "远控（雷达）"
 		"programmable":
@@ -1026,14 +1032,14 @@ func _ops_row_text(i: int) -> String:
 		2:
 			if not state.tech_done("drone_bomb"):
 				return "挂载航弹：需研究「无人机航弹」"
-			if not state.drone_ready:
-				return "挂载航弹：请先生产无人机主体"
+			if state.drone != null and is_instance_valid(state.drone):
+				return "挂载航弹：无人机执行中，任务结束后再挂载"
 			var slots: int = state.bomb_slots()
 			if state.drone_bombs >= slots:
 				if slots < GameConst.DRONE_BOMB_SLOTS_DUAL and not state.tech_done("drone_bomb_slot"):
 					return "挂载航弹：槽位已满 %d/%d（研究「双弹挂架」可挂 2 枚）" % [state.drone_bombs, slots]
 				return "挂载航弹：槽位已满 %d/%d（每枚 %d 伤害）" % [state.drone_bombs, slots, GameConst.DRONE_BOMB_DAMAGE]
-			return "挂载航弹：[%s]  槽位 %d/%d（每枚 %d 伤害）" % [state.cost_text(GameConst.DRONE_BOMB_COST), state.drone_bombs, slots, GameConst.DRONE_BOMB_DAMAGE]
+			return "挂载航弹：[%s]  槽位 %d/%d（每枚 %d 伤害，可提前挂载）" % [state.cost_text(GameConst.DRONE_BOMB_COST), state.drone_bombs, slots, GameConst.DRONE_BOMB_DAMAGE]
 		3:
 			var avail := state.available_controllers()
 			if avail.is_empty():
@@ -1041,7 +1047,7 @@ func _ops_row_text(i: int) -> String:
 			var label := "未选择"
 			match state.drone_controller:
 				"auto":
-					label = "自动飞控（70% 飞丢）"
+					label = "自动飞控（50% 飞丢）"
 				"remote":
 					label = "远控飞控（雷达 30×30）"
 				"programmable":
@@ -1060,6 +1066,15 @@ func _ops_row_text(i: int) -> String:
 				return "发射编程无人机（%d 块积木 · 循环 %d 次 · 航弹 %d 枚）" % [program_blocks().size(), program_object().repeat, state.drone_bombs]
 			return "发射无人机：准备就绪（%s 发射 · 航弹 %d 枚）" % [key_name("confirm"), state.drone_bombs]
 		5:
+			# 十一阶段：自动飞控「自动起飞」开关（生产完成后自动发射）
+			if not state.tech_done("drone_autopilot"):
+				return "自动起飞：需先研究「无人机自动飞控」"
+			if state.drone_controller != "auto":
+				return "自动起飞：飞控需设为自动飞控（当前：%s）" % _controller_label(state.drone_controller)
+			if state.drone_auto_launch:
+				return "自动起飞：已开启（生产完成后自动飞向敌岛%s）" % ("" if state.drone_has_bomb else " · 未挂弹")
+			return "自动起飞：已关闭（%s 开启：生产完成后自动起飞）" % key_name("confirm")
+		6:
 			if not state.tech_done("sky_guard"):
 				return "装填拦截弹：需研究「苍穹」防卫系统"
 			if state.aa_ammo >= GameConst.AA_MAX_AMMO:
@@ -1135,9 +1150,9 @@ func _hint_text() -> String:
 	var kb := state.kind == "keyboard"
 	var text := ""
 	if kb:
-		text = "WASD/方向键 移动 · 滚轮缩放 · 左键或 1/2/3 采集\nQ 造弩炮 · F 瞄准发射 · R 研究所 · T 作战面板\nTab 物资 · Esc 菜单"
+		text = "WASD/方向键 移动 · 滚轮缩放 · 左键或 1/2/3 采集（每按一次调 1 名 NPC）\nQ 造弩炮 · 点击弩炮设施 瞄准发射 · R 研究所 · T 作战面板\nTab 物资 · Esc 菜单"
 	else:
-		text = "左摇杆 移动 · 十字键缩放 · 右摇杆圆形光标 · A 指派采集\nX 瞄准发射 · LB 研究所 · RB 作战\nBACK 物资 · START 菜单"
+		text = "左摇杆 移动 · 十字键缩放 · 右摇杆圆形光标 · A 采集/点击弩炮\nLB 研究所 · RB 作战\nBACK 物资 · START 菜单"
 	if state.drone != null and is_instance_valid(state.drone) and state.drone.mode == "remote":
 		if kb:
 			text += "\n遥控中：方向键 调整航向 · F 手动投掷航弹（%d 枚）· 按住 Shift 加速 1/3" % state.drone.bombs

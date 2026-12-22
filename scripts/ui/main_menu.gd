@@ -1,7 +1,7 @@
 extends Node3D
-## 主菜单（三阶段改版）：左侧选项 + 右侧 Logo；新增设置页（全屏 / 主音量，持久化到 user://）。
+## 主菜单（三阶段改版）：左侧选项 + 右侧 Logo；设置页（全屏 / 三人分屏 / 主音量）持久化到 user://。
 
-const SETTINGS_PATH := "user://settings.cfg"
+const SETTINGS_PATH := GameSettings.SETTINGS_PATH
 
 @onready var camera: Camera3D = $Camera3D
 @onready var start_button: Button = $UI/Root/LeftPanel/Margin/VBox/StartButton
@@ -9,12 +9,13 @@ const SETTINGS_PATH := "user://settings.cfg"
 @onready var quit_button: Button = $UI/Root/LeftPanel/Margin/VBox/QuitButton
 @onready var settings_overlay: Control = $UI/Root/SettingsOverlay
 @onready var fullscreen_check: CheckButton = $UI/Root/SettingsOverlay/CenterPanel/Margin/VBox/VideoRow/FullscreenCheck
+@onready var three_layout_button: Button = $UI/Root/SettingsOverlay/CenterPanel/Margin/VBox/ThreeRow/ThreeLayoutButton
 @onready var volume_slider: HSlider = $UI/Root/SettingsOverlay/CenterPanel/Margin/VBox/AudioRow/VolumeSlider
 @onready var volume_value: Label = $UI/Root/SettingsOverlay/CenterPanel/Margin/VBox/AudioRow/ValueLabel
 @onready var settings_back: Button = $UI/Root/SettingsOverlay/CenterPanel/Margin/VBox/BackButton
 
 var _t := 0.0
-var _settings := {"fullscreen": false, "volume": 0.8}
+var _settings := {"fullscreen": false, "volume": 0.8, "three_player_layout": GameSettings.THREE_EQUAL_AREA}
 var _input_ready_at := 0
 
 
@@ -24,6 +25,7 @@ func _ready() -> void:
 	quit_button.pressed.connect(_on_quit_pressed)
 	settings_back.pressed.connect(_close_settings)
 	fullscreen_check.toggled.connect(_on_fullscreen_toggled)
+	three_layout_button.pressed.connect(_on_three_layout_pressed)
 	volume_slider.value_changed.connect(_on_volume_changed)
 	volume_slider.drag_ended.connect(_on_volume_drag_ended)
 	_load_settings()
@@ -116,17 +118,11 @@ func _set_background_focus(enabled: bool) -> void:
 # ---------------------------------------------------------------- 设置持久化
 
 func _load_settings() -> void:
-	var cfg := ConfigFile.new()
-	if cfg.load(SETTINGS_PATH) == OK:
-		_settings["fullscreen"] = bool(cfg.get_value("video", "fullscreen", false))
-		_settings["volume"] = clampf(float(cfg.get_value("audio", "volume", 0.8)), 0.0, 1.0)
+	_settings = GameSettings.load_all()
 
 
 func _save_settings() -> void:
-	var cfg := ConfigFile.new()
-	cfg.set_value("video", "fullscreen", bool(_settings["fullscreen"]))
-	cfg.set_value("audio", "volume", float(_settings["volume"]))
-	cfg.save(SETTINGS_PATH)
+	GameSettings.save_all(_settings)
 
 
 func _apply_settings() -> void:
@@ -140,14 +136,27 @@ func _apply_settings() -> void:
 
 func _sync_controls() -> void:
 	fullscreen_check.button_pressed = bool(_settings["fullscreen"])
+	_sync_three_layout_text()
 	volume_slider.value = float(_settings["volume"]) * 100.0
 	volume_value.text = "%d%%" % int(round(float(_settings["volume"]) * 100.0))
+
+
+func _sync_three_layout_text() -> void:
+	three_layout_button.text = "%s（点击切换）" % GameSettings.three_layout_label(String(_settings["three_player_layout"]))
 
 
 func _on_fullscreen_toggled(enabled: bool) -> void:
 	_settings["fullscreen"] = enabled
 	_save_settings()
 	_apply_settings()
+
+
+## 在「等面积三列」与「等尺寸居中 + 背景填充」之间切换，立即保存并刷新按钮文本。
+func _on_three_layout_pressed() -> void:
+	var next_mode := GameSettings.THREE_EQUAL_SIZE if String(_settings["three_player_layout"]) == GameSettings.THREE_EQUAL_AREA else GameSettings.THREE_EQUAL_AREA
+	_settings["three_player_layout"] = next_mode
+	_save_settings()
+	_sync_three_layout_text()
 
 
 func _on_volume_changed(value: float) -> void:

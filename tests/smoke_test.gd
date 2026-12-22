@@ -1,7 +1,7 @@
 extends SceneTree
 ## 矢量群岛 · 六阶段 headless 冒烟测试（无渲染依赖）。
 ## 覆盖：集结规则、资源/研究、随机岛屿与资源刷新、可见性规则、NPC 刷新与上限、
-## 弩炮研究门槛与减半伤害、无人机生产/航弹/自动飞控 70% 飞丢/远控雷达/命中、
+## 弩炮研究门槛与减半伤害、无人机生产/航弹/自动飞控 50% 成功失败/远控雷达/命中、
 ## 苍穹防卫拦截、低血量与受击反馈、分屏相机放大 1.5×、共享环境资源。
 ## 运行：godot --headless --path <project> --script res://tests/smoke_test.gd
 
@@ -46,6 +46,10 @@ func _run() -> void:
 	await _test_phase9_aim_targets()
 	await _test_phase10_island_names()
 	await _test_phase10_disconnect()
+	await _test_phase11_panels()
+	await _test_phase11_assign_and_ballista()
+	await _test_phase11_auto_launch()
+	await _test_phase11_three_player_layout()
 	await _test_drone_program_editing()
 	await _test_game_over_gamepad_return()
 	if failures == 0:
@@ -354,11 +358,14 @@ func _test_paper_buildings() -> void:
 
 func _test_autopilot_rule() -> void:
 	print("-- autopilot rule --")
-	_check(GameConst.AUTOPILOT_LOST_CHANCE == 0.7, "自动飞控飞丢概率 70%")
+	_check(GameConst.AUTOPILOT_LOST_CHANCE == 0.5, "自动飞控成功/失败概率各 50%（飞丢概率 0.5）")
+	_check(is_equal_approx(1.0 - GameConst.AUTOPILOT_LOST_CHANCE, 0.5), "自动飞控成功率 50%")
 	_check(GameConst.autopilot_is_lost(0.0) == true, "roll=0 判定飞丢")
-	_check(GameConst.autopilot_is_lost(0.69) == true, "roll=0.69 判定飞丢")
-	_check(GameConst.autopilot_is_lost(0.7) == false, "roll=0.7 判定未飞丢")
+	_check(GameConst.autopilot_is_lost(0.49) == true, "roll=0.49 判定飞丢")
+	_check(GameConst.autopilot_is_lost(0.5) == false, "roll=0.5 判定未飞丢（成功）")
 	_check(GameConst.autopilot_is_lost(0.99) == false, "roll=0.99 判定未飞丢")
+	# 文案同步为 50%
+	_check(String(GameConst.tech_def("drone_autopilot")["desc"]).find("50%") >= 0 and String(GameConst.tech_def("drone_autopilot")["desc"]).find("70%") < 0, "自动飞控科技说明为 50% 概率")
 	_check(GameConst.RADAR_GRID == 30, "雷达为 30×30")
 	_check(GameConst.BALLISTA_DAMAGE_BY_LEVEL == [5, 10], "弩炮伤害降为 5 / 10（Lv1/Lv2）")
 	# 三阶段数值
@@ -2081,6 +2088,477 @@ func _test_phase10_disconnect() -> void:
 	game.queue_free()
 	await process_frame
 	Session.reset()
+
+
+## 十一阶段：研究/作战面板长按连续快速切换。
+func _test_phase11_panels() -> void:
+	print("-- phase11 panel hold navigation --")
+	Session.setup_debug(2)
+	var game = load("res://scenes/game.tscn").instantiate()
+	root.add_child(game)
+	await process_frame
+	await process_frame
+	var rig0: PlayerRig = game.rigs[0]
+	rig0.set_process(false)
+	# ---- 研究面板 ----
+	rig0.hud.open_panel(PlayerHUD.PANEL_RESEARCH)
+	_check(rig0.hud.selected_row() == 0, "研究面板打开时选中第 1 行")
+	var research_rows: int = rig0.hud._row_count(PlayerHUD.PANEL_RESEARCH)
+	_check(research_rows >= 12, "研究面板行数较多（%d 行，适合长按快速切换）" % research_rows)
+	var s_down := _key_event(KEY_S, true)
+	var s_up := _key_event(KEY_S, false)
+	Input.parse_input_event(s_down)
+	await _step_frames(2)
+	rig0._panel_input(0.02)
+	_check(rig0.hud.selected_row() == 1, "研究面板按下 S 立即切换 1 行（第 %d 行）" % (rig0.hud.selected_row() + 1))
+	for i in range(3):
+		rig0._panel_input(0.05)
+	_check(rig0.hud.selected_row() == 1, "长按延迟期内不重复切换（仍为第 %d 行）" % (rig0.hud.selected_row() + 1))
+	for i in range(10):
+		rig0._panel_input(0.1)
+	var held_row: int = rig0.hud.selected_row()
+	_check(held_row >= 6, "研究面板持续长按 S 连续快速切换（约 1.2 秒到第 %d 行）" % (held_row + 1))
+	Input.parse_input_event(s_up)
+	await _step_frames(2)
+	var stopped_row: int = rig0.hud.selected_row()
+	for i in range(3):
+		rig0._panel_input(0.1)
+	_check(rig0.hud.selected_row() == stopped_row, "研究面板松开 S 后停止切换（保持第 %d 行）" % (stopped_row + 1))
+	rig0.hud.close_panel()
+	# ---- 作战面板 ----
+	rig0.hud.open_panel(PlayerHUD.PANEL_OPS)
+	_check(rig0.hud._row_count(PlayerHUD.PANEL_OPS) == 8, "作战面板新增自动起飞后共 8 行")
+	Input.parse_input_event(s_down)
+	await _step_frames(2)
+	rig0._panel_input(0.02)
+	_check(rig0.hud.selected_row() == 1, "作战面板按下 S 立即切换 1 行")
+	for i in range(10):
+		rig0._panel_input(0.1)
+	var ops_row: int = rig0.hud.selected_row()
+	_check(ops_row >= 6, "作战面板持续长按 S 连续快速切换（到第 %d 行）" % (ops_row + 1))
+	for i in range(10):
+		rig0._panel_input(0.1)
+	_check(rig0.hud.selected_row() == 7, "作战面板长按到底部后停在第 8 行（不越界）")
+	Input.parse_input_event(s_up)
+	await _step_frames(2)
+	rig0._panel_input(0.1)
+	rig0.hud.close_panel()
+	# 对比：短按只切换 1 行（松开后再按）
+	rig0.hud.open_panel(PlayerHUD.PANEL_OPS)
+	Input.parse_input_event(s_down)
+	await _step_frames(2)
+	rig0._panel_input(0.02)
+	Input.parse_input_event(s_up)
+	await _step_frames(2)
+	rig0._panel_input(0.02)
+	_check(rig0.hud.selected_row() == 1, "作战面板短按只切换 1 行（%d）" % rig0.hud.selected_row())
+	rig0.hud.close_panel()
+	rig0.set_process(true)
+	root.remove_child(game)
+	game.queue_free()
+	await process_frame
+	Session.reset()
+
+
+func _worker_job_counts(st: PlayerState) -> Dictionary:
+	var chop := 0
+	var mine := 0
+	var idle := 0
+	for w in st.workers:
+		if not is_instance_valid(w):
+			continue
+		if w.is_idle():
+			idle += 1
+		elif w.is_mining():
+			mine += 1
+		elif w.is_chopping():
+			chop += 1
+	return {"chop": chop, "mine": mine, "idle": idle}
+
+
+## 十一阶段：NPC 每次点击只调 1 名（闲置优先，否则从另一工种调拨） + 点击弩炮设施打开瞄准面板（取消 F 热键）。
+func _test_phase11_assign_and_ballista() -> void:
+	print("-- phase11 npc assign & ballista click --")
+	Session.setup_debug(2)
+	var game = load("res://scenes/game.tscn").instantiate()
+	root.add_child(game)
+	await process_frame
+	await process_frame
+	var p0: PlayerState = game.players[0]
+	var p1: PlayerState = game.players[1]
+	var rig0: PlayerRig = game.rigs[0]
+	while p0.workers.size() < 4:
+		game._spawn_npc(0, true)
+	for w in p0.workers:
+		if is_instance_valid(w):
+			w.stop()
+	await process_frame
+	var tree: ResourceNode = null
+	var ore: ResourceNode = null
+	for node in p0.island.resource_nodes:
+		if not is_instance_valid(node) or not node.is_harvestable():
+			continue
+		if node.res_type == GameConst.RES_WOOD and not node.subsurface and tree == null:
+			tree = node
+		if node.subsurface and ore == null:
+			ore = node
+	_check(tree != null and ore != null, "找到树木与矿脉")
+	_check(_worker_job_counts(p0) == {"chop": 0, "mine": 0, "idle": 4}, "4 名 NPC 初始闲置")
+	# 闲置优先：每点一次只派 1 名
+	game.click_world(0, tree.global_position)
+	var c: Dictionary = _worker_job_counts(p0)
+	_check(c["chop"] == 1 and c["idle"] == 3, "点击砍树 1 次只指派 1 名闲置 NPC（%s）" % str(c))
+	_check(rig0.hud._flash.text.find("闲置") >= 0, "指派闲置 NPC 时提示（%s）" % rig0.hud._flash.text)
+	game.click_world(0, tree.global_position)
+	game.click_world(0, tree.global_position)
+	game.click_world(0, tree.global_position)
+	c = _worker_job_counts(p0)
+	_check(c["chop"] == 4 and c["idle"] == 0, "连续点击 4 次共指派 4 名 NPC 去砍树（%s）" % str(c))
+	# 全部在砍树：没有闲置也没有挖矿可调拨 → 不再重复指派
+	var targets_before: Array = []
+	for w in p0.workers:
+		targets_before.append(w.target_node)
+	game.click_world(0, tree.global_position)
+	c = _worker_job_counts(p0)
+	_check(c["chop"] == 4 and c["mine"] == 0, "全部在砍树时再点砍树不重复指派（%s）" % str(c))
+	_check(rig0.hud._flash.text.find("没有可调拨") >= 0 and rig0.hud._flash.text.find("砍树") >= 0, "无可调拨时给出提示（%s）" % rig0.hud._flash.text)
+	# 指派挖矿：没有闲置 → 从砍树调拨 1 名
+	game.click_world(0, ore.global_position)
+	c = _worker_job_counts(p0)
+	_check(c["mine"] == 1 and c["chop"] == 3 and c["idle"] == 0, "点击挖矿 1 次从砍树调拨 1 名（%s）" % str(c))
+	_check(rig0.hud._flash.text.find("从砍树调拨") >= 0, "调拨时提示来源（%s）" % rig0.hud._flash.text)
+	var miner: Worker = null
+	for w in p0.workers:
+		if is_instance_valid(w) and w.is_mining():
+			miner = w
+	_check(miner != null and miner.target_mine and miner.target_node != null and miner.target_node.subsurface, "被调拨 NPC 的目标为矿脉（subsurface）")
+	game.click_world(0, ore.global_position)
+	c = _worker_job_counts(p0)
+	_check(c["mine"] == 2 and c["chop"] == 2, "再点挖矿 1 次再调拨 1 名（%s）" % str(c))
+	# 指派砍树：没有闲置、有挖矿 → 从挖矿调拨 1 名
+	game.click_world(0, tree.global_position)
+	c = _worker_job_counts(p0)
+	_check(c["chop"] == 3 and c["mine"] == 1 and c["idle"] == 0, "点击砍树从挖矿调拨 1 名（%s）" % str(c))
+	_check(rig0.hud._flash.text.find("从挖矿调拨") >= 0, "砍树调拨提示来源（%s）" % rig0.hud._flash.text)
+	# 键盘 1/2/3（order_gather_nearest）同样每次只调 1 名
+	game.order_gather_nearest(0, GameConst.RES_WOOD)
+	c = _worker_job_counts(p0)
+	_check(c["chop"] == 4 and c["mine"] == 0, "按 1 采木只从挖矿调拨 1 名（%s）" % str(c))
+	game.order_gather_nearest(0, GameConst.RES_IRON)
+	c = _worker_job_counts(p0)
+	_check(c["mine"] == 1 and c["chop"] == 3, "按 2 采矿只从砍树调拨 1 名（%s）" % str(c))
+	# 闲置优先于调拨：停止 1 名砍树 NPC，再点砍树应派它而不是动挖矿 NPC
+	var stopped: Worker = null
+	for w in p0.workers:
+		if is_instance_valid(w) and w.is_chopping():
+			stopped = w
+			break
+	_check(stopped != null, "找到一名砍树 NPC 用于停止")
+	stopped.stop()
+	await process_frame
+	c = _worker_job_counts(p0)
+	_check(c["idle"] == 1 and c["mine"] == 1 and c["chop"] == 2, "停止 1 名后出现闲置 NPC（%s）" % str(c))
+	var miner_before: Worker = null
+	for w in p0.workers:
+		if is_instance_valid(w) and w.is_mining():
+			miner_before = w
+	game.click_world(0, tree.global_position)
+	c = _worker_job_counts(p0)
+	_check(c["chop"] == 3 and c["mine"] == 1 and c["idle"] == 0, "有闲置时优先指派闲置 NPC（%s）" % str(c))
+	_check(stopped != null and stopped.target_node == tree and miner_before != null and miner_before.target_mine, "闲置 NPC 被派去砍树，挖矿 NPC 未被调走")
+	# 点击空白处不改变分配
+	var c_before: Dictionary = _worker_job_counts(p0)
+	game.click_world(0, Vector3(999.0, 0.0, 999.0))
+	c = _worker_job_counts(p0)
+	_check(c == c_before, "点击空白处不改变 NPC 分配")
+	# ---- 取消 F 热键打开弩炮面板 ----
+	p0.research["ballista"] = "done"
+	p0._refresh_research_states()
+	p0.add_resource("wood", 300)
+	p0.add_resource("iron", 300)
+	p0.add_resource("copper", 300)
+	game.build_ballista(0)
+	_check(p0.ballista_level == 1 and p0.ballista_nodes.size() == 1, "已建造弩炮用于点击测试")
+	rig0.set_process(false)
+	rig0.hud.close_panel()
+	Input.parse_input_event(_key_event(KEY_F, true))
+	await _step_frames(2)
+	rig0._actions()
+	await process_frame
+	_check(not rig0.hud.is_panel_open(), "取消 F 热键：按 F 不再打开弩炮瞄准面板")
+	Input.parse_input_event(_key_event(KEY_F, false))
+	await _step_frames(2)
+	# 点击弩炮设施 → 打开瞄准面板
+	var bpos: Vector3 = (p0.ballista_nodes[0] as Node3D).global_position
+	_check(game._try_click_ballista(0, bpos + Vector3(GameConst.BALLISTA_CLICK_RADIUS + 0.6, 0.0, 0.0)) == false, "弩炮设施点击判定半径外不触发（%.1f）" % GameConst.BALLISTA_CLICK_RADIUS)
+	game.click_world(0, bpos + Vector3(1.2, 0.0, 0.8))
+	_check(rig0.hud.current_panel() == PlayerHUD.PANEL_AIM and rig0.hud.is_panel_open(), "鼠标点击弩炮设施打开弩炮瞄准面板")
+	rig0.hud.close_panel()
+	game.click_world(0, Vector3(999.0, 0.0, 999.0))
+	_check(not rig0.hud.is_panel_open(), "点击远处不会打开弩炮瞄准面板")
+	rig0.set_process(true)
+	# 手柄圆形光标指向弩炮按 A → 打开瞄准面板
+	p1.research["ballista"] = "done"
+	p1._refresh_research_states()
+	p1.add_resource("wood", 300)
+	p1.add_resource("iron", 300)
+	p1.add_resource("copper", 300)
+	game.build_ballista(1)
+	var rig1: PlayerRig = game.rigs[1]
+	rig1.set_process(false)
+	rig1.cursor_pos = (p1.ballista_nodes[0] as Node3D).global_position
+	var pad_a_down := InputEventJoypadButton.new()
+	pad_a_down.device = 0
+	pad_a_down.button_index = JOY_BUTTON_A
+	pad_a_down.pressed = true
+	Input.parse_input_event(pad_a_down)
+	await _step_frames(2)
+	rig1._actions()
+	await process_frame
+	_check(rig1.hud.current_panel() == PlayerHUD.PANEL_AIM and rig1.hud.is_panel_open(), "手柄光标指向弩炮按 A 打开弩炮瞄准面板")
+	rig1.hud.close_panel()
+	var pad_a_up := InputEventJoypadButton.new()
+	pad_a_up.device = 0
+	pad_a_up.button_index = JOY_BUTTON_A
+	pad_a_up.pressed = false
+	Input.parse_input_event(pad_a_up)
+	await _step_frames(2)
+	rig1.set_process(true)
+	root.remove_child(game)
+	game.queue_free()
+	await process_frame
+	Session.reset()
+
+
+## 十一阶段：自动飞控 50% 成功/失败 + 自动起飞开关；配合预挂弹。
+func _test_phase11_auto_launch() -> void:
+	print("-- phase11 auto launch --")
+	Session.setup_debug(2)
+	var game = load("res://scenes/game.tscn").instantiate()
+	root.add_child(game)
+	await process_frame
+	await process_frame
+	var p0: PlayerState = game.players[0]
+	var p1: PlayerState = game.players[1]
+	var rig0: PlayerRig = game.rigs[0]
+	# 未研究自动飞控：不可开启
+	_check(rig0.hud._ops_row_text(5).find("需先研究「无人机自动飞控」") >= 0, "未研究自动飞控时自动起飞行提示先研究")
+	_check(game.toggle_auto_launch(0) == false and not p0.drone_auto_launch, "未研究自动飞控时无法开启自动起飞")
+	for tech in ["power_plant", "drone_factory", "drone_autopilot", "drone_bomb"]:
+		p0.research[tech] = "done"
+	p0._refresh_research_states()
+	p0.add_resource("wood", 500)
+	p0.add_resource("iron", 500)
+	p0.add_resource("copper", 500)
+	# 飞控不是自动：不可开启
+	p0.drone_controller = "remote"
+	_check(game.toggle_auto_launch(0) == false and not p0.drone_auto_launch, "飞控非自动时无法开启自动起飞")
+	_check(rig0.hud._ops_row_text(5).find("飞控需设为自动飞控") >= 0, "自动起飞行提示需先选自动飞控")
+	# 自动飞控：默认关闭，可开启
+	p0.drone_controller = "auto"
+	_check(rig0.hud._ops_row_text(5).find("已关闭") >= 0, "自动飞控下自动起飞默认关闭（%s）" % rig0.hud._ops_row_text(5))
+	_check(game.toggle_auto_launch(0) == true and p0.drone_auto_launch, "选择自动飞控后可开启自动起飞")
+	_check(rig0.hud._ops_row_text(5).find("已开启") >= 0, "作战面板自动起飞行显示已开启")
+	# 预先挂弹（生产前即可挂载，让自动起飞带弹）
+	_check(not p0.drone_ready, "尚未生产无人机主体")
+	game.mount_bomb(0)
+	_check(p0.drone_bombs == 1, "自动起飞前可预先挂载航弹（生产前/生产中）")
+	# 生产完成 → 自动起飞
+	game.produce_drone(0)
+	_check(p0.drone_production_timer > 0.0 and not p0.drone_ready, "无人机开始生产")
+	p0.set_process(false)
+	p0.drone_production_timer = 0.05
+	p0._process(0.1)
+	await process_frame
+	var auto_drone: Drone = p0.drone
+	_check(auto_drone != null and is_instance_valid(auto_drone), "生产完成后自动起飞（无需手动发射）")
+	if auto_drone != null:
+		_check(auto_drone.mode == "auto" and auto_drone.controller == "auto", "自动起飞的无人机使用自动飞控")
+		_check(auto_drone.bombs == 1, "自动起飞的无人机携带预先挂载的航弹")
+		_check(auto_drone.target_index == p1.index, "自动起飞前往随机选择的存活敌方岛屿")
+	_check(not p0.drone_ready and p0.drone_bombs == 0, "自动起飞后主体与挂载状态清零")
+	_check(p0.drones_launched == 1, "自动起飞计入发射统计（%d）" % p0.drones_launched)
+	_check(rig0.hud._flash.text.find("自动起飞") >= 0, "自动起飞给出提示（%s）" % rig0.hud._flash.text)
+	if auto_drone != null:
+		auto_drone.take_down()
+	await process_frame
+	# 关闭自动起飞：生产完成不自动起飞
+	game.toggle_auto_launch(0)
+	_check(not p0.drone_auto_launch, "再次点击关闭自动起飞")
+	game.produce_drone(0)
+	p0.drone_production_timer = 0.05
+	p0._process(0.1)
+	await process_frame
+	_check(p0.drone_ready and p0.drone == null, "关闭自动起飞时生产完成不自动起飞")
+	# 已生产完成时打开自动起飞：立刻起飞
+	game.mount_bomb(0)
+	game.toggle_auto_launch(0)
+	await process_frame
+	_check(p0.drone != null and is_instance_valid(p0.drone), "已生产完成时开启自动起飞会立刻起飞")
+	_check(not p0.drone_ready, "立刻起飞后主体状态清零")
+	var d2: Drone = p0.drone
+	if d2 != null:
+		_check(d2.bombs == 1, "立刻起飞的无人机带弹（%d）" % d2.bombs)
+		d2.take_down()
+	await process_frame
+	# 自动起飞开启但飞控切回远控：生产完成不自动起飞
+	p0.drone_controller = "remote"
+	game.produce_drone(0)
+	p0.drone_production_timer = 0.05
+	p0._process(0.1)
+	await process_frame
+	_check(p0.drone_ready and p0.drone == null, "自动起飞仅在自动飞控下生效（切回远控不自动起飞）")
+	p0.set_process(true)
+	root.remove_child(game)
+	game.queue_free()
+	await process_frame
+	Session.reset()
+
+
+## 十一阶段：三人分屏两种方案（等面积三列 / 等尺寸居中 + 背景填充）与设置持久化。
+func _test_phase11_three_player_layout() -> void:
+	print("-- phase11 three player layout --")
+	var settings_path := "user://settings.cfg"
+	var had_settings := FileAccess.file_exists(settings_path)
+	var backup: PackedByteArray = FileAccess.get_file_as_bytes(settings_path) if had_settings else PackedByteArray()
+	root.size = Vector2i(1440, 810)
+	await process_frame
+	Session.setup_debug(3)
+	var game = load("res://scenes/game.tscn").instantiate()
+	root.add_child(game)
+	await process_frame
+	await process_frame
+	await _step_frames(4, 1.0)
+	game.set_three_player_layout(GameSettings.THREE_EQUAL_AREA)
+	await _step_frames(4, 1.0)
+	_check(game._player_cells.size() == 3, "3 人局 3 个分屏区域")
+	var r0: Rect2 = game._player_cells[0].get_global_rect()
+	var r1: Rect2 = game._player_cells[1].get_global_rect()
+	var r2: Rect2 = game._player_cells[2].get_global_rect()
+	var screen_area: float = 1440.0 * 810.0
+	var a0: float = r0.get_area()
+	var a1: float = r1.get_area()
+	var a2: float = r2.get_area()
+	_check(a0 > 0.0 and a1 > 0.0 and a2 > 0.0, "三人分屏区域均有面积（%.0f/%.0f/%.0f）" % [a0, a1, a2])
+	var max_a: float = maxf(a0, maxf(a1, a2))
+	var min_a: float = minf(a0, minf(a1, a2))
+	_check(max_a / maxf(min_a, 1.0) <= 1.06, "等面积三列：三人画面面积尽量相同（最大/最小=%.3f）" % (max_a / maxf(min_a, 1.0)))
+	_check(absf(a0 - screen_area / 3.0) <= screen_area * 0.03 and absf(a1 - screen_area / 3.0) <= screen_area * 0.03 and absf(a2 - screen_area / 3.0) <= screen_area * 0.03, "等面积三列：每块约占全屏 1/3（不再 1/4 与 1/2）")
+	_check(absf(r0.size.x - r1.size.x) <= 1.0 and absf(r1.size.x - r2.size.x) <= 1.0 and absf(r0.size.y - 810.0) <= 1.0, "等面积三列：三列等宽等高（%.0f×%.0f）" % [r0.size.x, r0.size.y])
+	_check(r0.position.y <= 1.0 and r1.position.y <= 1.0 and r2.position.y <= 1.0 and r0.position.x <= 1.0 and r2.position.x + r2.size.x >= 1439.0, "等面积三列：从左到右铺满屏幕")
+	# 面板不越出窄视口（等面积列宽 477 → 紧凑面板按视口收窄；研究 14 行 / 作战 8 行完整可见）
+	var hud0: PlayerHUD = game.rigs[0].hud
+	for pm in [PlayerHUD.PANEL_RESEARCH, PlayerHUD.PANEL_OPS]:
+		hud0.open_panel(pm)
+		await process_frame
+		await process_frame
+		var vp0: Vector2 = hud0.get_viewport_rect().size
+		var pr0: Rect2 = hud0._panel.get_global_rect()
+		var last_row0: Label = hud0._panel_rows[hud0._panel_rows.size() - 1]
+		_check(Rect2(Vector2.ZERO, vp0).encloses(pr0) and pr0.encloses(last_row0.get_global_rect()) and pr0.encloses(hud0._panel_footer.get_global_rect()), "等面积三列：%s面板不超出窄视口且末行/底栏可见（panel=%s vp=%s）" % ["研究" if pm == PlayerHUD.PANEL_RESEARCH else "作战", pr0, vp0])
+		hud0.close_panel()
+	# ---- 方案二：等尺寸居中 + 背景填充 ----
+	game.set_three_player_layout(GameSettings.THREE_EQUAL_SIZE)
+	await _step_frames(4, 1.0)
+	r0 = game._player_cells[0].get_global_rect()
+	r1 = game._player_cells[1].get_global_rect()
+	r2 = game._player_cells[2].get_global_rect()
+	_check(absf(r2.size.x - r0.size.x) <= 1.5 and absf(r2.size.y - r0.size.y) <= 1.5, "等尺寸居中：第三人画面与第一人同宽同高（%.0f×%.0f vs %.0f×%.0f）" % [r2.size.x, r2.size.y, r0.size.x, r0.size.y])
+	_check(absf(r2.size.x - r1.size.x) <= 1.5 and absf(r2.size.y - r1.size.y) <= 1.5, "等尺寸居中：第三人画面与第二人同宽同高")
+	_check(absf((r2.position.y + r2.size.y * 0.5) - 405.0) <= 2.0, "等尺寸居中：第三人画面垂直居中（中心 y=%.1f）" % (r2.position.y + r2.size.y * 0.5))
+	_check(r2.position.x >= 719.0, "等尺寸居中：第三人画面位于右侧列（x=%.0f）" % r2.position.x)
+	_check(absf(r0.size.y - 405.0) <= 2.0 and absf(r1.size.y - 405.0) <= 2.0, "等尺寸居中：左侧两人画面各占半高（%.0f / %.0f）" % [r0.size.y, r1.size.y])
+	for pm in [PlayerHUD.PANEL_RESEARCH, PlayerHUD.PANEL_OPS]:
+		hud0.open_panel(pm)
+		await process_frame
+		await process_frame
+		var vp1: Vector2 = hud0.get_viewport_rect().size
+		var pr1: Rect2 = hud0._panel.get_global_rect()
+		var last_row1: Label = hud0._panel_rows[hud0._panel_rows.size() - 1]
+		_check(Rect2(Vector2.ZERO, vp1).encloses(pr1) and pr1.encloses(last_row1.get_global_rect()) and pr1.encloses(hud0._panel_footer.get_global_rect()), "等尺寸居中：%s面板不超出视口且末行/底栏可见（panel=%s vp=%s）" % ["研究" if pm == PlayerHUD.PANEL_RESEARCH else "作战", pr1, vp1])
+		hud0.close_panel()
+	var bg = game._layout_root.get_node_or_null("ThreeCenteredBackdrop")
+	_check(bg != null and bg is UIBackdrop, "等尺寸居中：空余区域使用特定背景填充（ThreeCenteredBackdrop）")
+	if bg != null:
+		_check(bg.get_index() == 0, "空余背景位于分屏画面下层")
+		var bg_rect: Rect2 = (bg as Control).get_global_rect()
+		_check(bg_rect.size.x >= 1439.0 and bg_rect.size.y >= 809.0, "空余背景铺满屏幕空余区域（%.0f×%.0f）" % [bg_rect.size.x, bg_rect.size.y])
+		_check(bg.visible, "空余背景可见")
+	# 切回等面积：背景移除、第三人回到整列
+	game.set_three_player_layout(GameSettings.THREE_EQUAL_AREA)
+	await _step_frames(4, 1.0)
+	_check(game._layout_root.get_node_or_null("ThreeCenteredBackdrop") == null, "切回等面积三列后移除背景层")
+	r2 = game._player_cells[2].get_global_rect()
+	_check(absf(r2.position.y) <= 1.0 and absf(r2.size.y - 810.0) <= 1.0, "切回等面积三列后第三人恢复整列高度（y=%.0f h=%.0f）" % [r2.position.y, r2.size.y])
+	# 设置持久化：写入 equal_size 后新对局读取
+	GameSettings.set_three_player_layout(GameSettings.THREE_EQUAL_SIZE)
+	_check(GameSettings.get_three_player_layout() == GameSettings.THREE_EQUAL_SIZE, "三人分屏方案写入 user://settings.cfg")
+	root.remove_child(game)
+	game.queue_free()
+	await process_frame
+	Session.setup_debug(3)
+	game = load("res://scenes/game.tscn").instantiate()
+	root.add_child(game)
+	await process_frame
+	await process_frame
+	await _step_frames(4, 1.0)
+	_check(game.three_player_layout == GameSettings.THREE_EQUAL_SIZE, "新对局读取设置中的等尺寸居中方案")
+	r2 = game._player_cells[2].get_global_rect()
+	_check(absf((r2.position.y + r2.size.y * 0.5) - 405.0) <= 2.0, "新对局按等尺寸居中布局（第三人中心 y=%.1f）" % (r2.position.y + r2.size.y * 0.5))
+	# 等尺寸居中下有人淘汰：退回 2 人主区 + 底部缩略条，不残留背景
+	game.players[2].take_damage(99999)
+	await _step_frames(8, 1.0)
+	_check(game.finished == false and game._layout_root.get_node_or_null("ThreeCenteredBackdrop") == null, "等尺寸居中下淘汰一人：正常重排且移除背景层")
+	var dead_cell: Control = game._player_cells[2]
+	_check(dead_cell.size.y > 0.0 and dead_cell.size.y < game._player_cells[0].size.y, "等尺寸居中下淘汰者缩为底部缩略条（%.0f < %.0f）" % [dead_cell.size.y, game._player_cells[0].size.y])
+	root.remove_child(game)
+	game.queue_free()
+	await process_frame
+	Session.reset()
+	# 主菜单设置项：三人分屏按钮可切换并持久化
+	var menu: Node = load("res://scenes/main_menu.tscn").instantiate()
+	root.add_child(menu)
+	await process_frame
+	menu._open_settings()
+	await process_frame
+	var three_btn: Button = menu.get_node_or_null("UI/Root/SettingsOverlay/CenterPanel/Margin/VBox/ThreeRow/ThreeLayoutButton") as Button
+	_check(three_btn != null, "设置页含三人分屏布局切换按钮")
+	if three_btn != null:
+		GameSettings.set_three_player_layout(GameSettings.THREE_EQUAL_AREA)
+		menu._settings["three_player_layout"] = GameSettings.THREE_EQUAL_AREA
+		menu._sync_controls()
+		await process_frame
+		_check(three_btn.text.find("等面积三列") >= 0, "三人分屏按钮显示当前方案「等面积三列」（%s）" % three_btn.text)
+		three_btn.grab_focus()
+		menu._activate_focus()
+		await process_frame
+		_check(GameSettings.get_three_player_layout() == GameSettings.THREE_EQUAL_SIZE, "设置页切换后保存为「等尺寸居中」")
+		_check(String(menu._settings["three_player_layout"]) == GameSettings.THREE_EQUAL_SIZE, "设置内存同步为等尺寸居中")
+		_check(three_btn.text.find("等尺寸居中") >= 0, "按钮文本更新为「等尺寸居中 + 背景填充」（%s）" % three_btn.text)
+		three_btn.pressed.emit()
+		await process_frame
+		_check(GameSettings.get_three_player_layout() == GameSettings.THREE_EQUAL_AREA, "再次切换回「等面积三列」并保存")
+		_check(three_btn.text.find("等面积三列") >= 0, "按钮文本恢复「等面积三列」")
+	menu._close_settings()
+	root.remove_child(menu)
+	menu.queue_free()
+	await process_frame
+	# 还原设置文件
+	if had_settings:
+		var f := FileAccess.open(settings_path, FileAccess.WRITE)
+		if f:
+			f.store_buffer(backup)
+			f.close()
+	else:
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(settings_path))
+
+
+func _key_event(keycode: int, pressed: bool) -> InputEventKey:
+	var ev := InputEventKey.new()
+	ev.keycode = keycode
+	ev.physical_keycode = keycode
+	ev.pressed = pressed
+	return ev
 
 
 ## 六阶段回归：真实手柄事件从结算画面返回主菜单（覆盖崩溃修复路径）。

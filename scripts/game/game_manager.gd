@@ -27,6 +27,8 @@ var _changing_scene := false
 var _resource_gain_buffer: Dictionary = {}
 ## 十阶段：本局已使用的岛屿名（生成时保证玩家之间不重名）
 var _used_island_names: Dictionary = {}
+## 十一阶段：三人分屏方案（equal_area = 等面积三列 / equal_size = 等尺寸居中 + 背景填充），来自设置
+var three_player_layout := "equal_area"
 
 
 func _ready() -> void:
@@ -36,6 +38,8 @@ func _ready() -> void:
 	rng.randomize()
 	_used_island_names.clear()
 	_resource_gain_buffer.clear()
+	# 十一阶段：读取主菜单设置中的三人分屏方案（缺省等面积三列）
+	three_player_layout = GameSettings.get_three_player_layout()
 	# 十阶段：监听手柄连接/断开，在该玩家的分屏区域显示/隐藏「玩家控制器已经断开」
 	if not Input.joy_connection_changed.is_connected(_on_joy_connection_changed):
 		Input.joy_connection_changed.connect(_on_joy_connection_changed)
@@ -86,6 +90,7 @@ func _on_joy_connection_changed(device: int, connected: bool) -> void:
 # ---------------------------------------------------------------- 初始化
 
 ## 根据存活状态重建分屏布局：存活玩家占主区域，已结束玩家缩小到底部观战条。
+## 十一阶段：三人存活时按设置选择「等面积三列」或「等尺寸居中 + 背景填充」。
 func _apply_layout() -> void:
 	if _layout_root == null:
 		return
@@ -103,9 +108,15 @@ func _apply_layout() -> void:
 		else:
 			dead_cells.append(_player_cells[i])
 	for cell in _player_cells:
-		(cell as Control).size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		(cell as Control).size_flags_vertical = Control.SIZE_EXPAND_FILL
-		(cell as Control).mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var c := cell as Control
+		# 重置锚点，避免从「等尺寸居中」的右列切回容器布局时残留锚点
+		c.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
+		c.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		c.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	# 十一阶段：三人局「等尺寸居中」方案——未被画面覆盖的区域用深紫星光背景填充
+	if dead_cells.is_empty() and alive_cells.size() == 3 and three_player_layout == GameSettings.THREE_EQUAL_SIZE:
+		_add_three_centered_backdrop()
 	if dead_cells.is_empty():
 		var box := _make_player_box(alive_cells)
 		box.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -131,6 +142,19 @@ func _apply_layout() -> void:
 	vbox.add_child(bottom)
 
 
+## 十一阶段：三人分屏「等尺寸居中」时的空余区域背景（深紫星光，与 UI 风格一致）。
+func _add_three_centered_backdrop() -> void:
+	var bg := UIBackdrop.new()
+	bg.name = "ThreeCenteredBackdrop"
+	bg.bg_color = Color(0.105, 0.102, 0.160, 1.0)
+	bg.star_color = Color(0.62, 0.86, 0.75, 0.20)
+	bg.spacing = 58.0
+	bg.star_radius = 10.0
+	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_layout_root.add_child(bg)
+
+
 func _make_player_box(cells: Array) -> Control:
 	var n := cells.size()
 	if n <= 0:
@@ -145,25 +169,71 @@ func _make_player_box(cells: Array) -> Control:
 			hbox.add_child(cell)
 		return hbox
 	if n == 3:
-		var hbox := HBoxContainer.new()
-		hbox.add_theme_constant_override("separation", 4)
-		hbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		var left := VBoxContainer.new()
-		left.add_theme_constant_override("separation", 4)
-		left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		left.size_flags_vertical = Control.SIZE_EXPAND_FILL
-		left.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		left.add_child(cells[0])
-		left.add_child(cells[1])
-		hbox.add_child(left)
-		hbox.add_child(cells[2])
-		return hbox
+		if three_player_layout == GameSettings.THREE_EQUAL_SIZE:
+			return _make_three_equal_size_box(cells)
+		return _make_three_equal_area_box(cells)
 	var grid := GridContainer.new()
 	grid.columns = 2
 	grid.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	for cell in cells:
 		grid.add_child(cell)
 	return grid
+
+
+## 十一阶段方案一：三人等面积三列（宽高比与 2 人分屏不同，但三人画面面积尽量相同）。
+func _make_three_equal_area_box(cells: Array) -> Control:
+	var hbox := HBoxContainer.new()
+	hbox.name = "ThreeEqualArea"
+	hbox.add_theme_constant_override("separation", 4)
+	hbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	for cell in cells:
+		hbox.add_child(cell)
+	return hbox
+
+
+## 十一阶段方案二：第三人画面与其他两人等大（宽高均相同），在右侧列垂直居中；
+## 右侧上下空余区域由 _add_three_centered_backdrop 的星光背景填充。
+func _make_three_equal_size_box(cells: Array) -> Control:
+	var hbox := HBoxContainer.new()
+	hbox.name = "ThreeEqualSize"
+	hbox.add_theme_constant_override("separation", 4)
+	hbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var left := VBoxContainer.new()
+	left.add_theme_constant_override("separation", 4)
+	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	left.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	left.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	left.add_child(cells[0])
+	left.add_child(cells[1])
+	hbox.add_child(left)
+	var right := Control.new()
+	right.name = "ThirdColumn"
+	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	right.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	right.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hbox.add_child(right)
+	var cell3 := cells[2] as Control
+	# 与左侧单人格子同宽同高：高度取右列 50%（-2 抵消左侧 4px 间隔的一半），垂直居中
+	cell3.anchor_left = 0.0
+	cell3.anchor_right = 1.0
+	cell3.anchor_top = 0.25
+	cell3.anchor_bottom = 0.75
+	cell3.offset_left = 0.0
+	cell3.offset_right = 0.0
+	cell3.offset_top = 0.0
+	cell3.offset_bottom = -2.0
+	cell3.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	right.add_child(cell3)
+	return hbox
+
+
+## 十一阶段：切换三人分屏方案并立即重建布局（同时写回设置）。
+func set_three_player_layout(mode: String) -> void:
+	if mode != GameSettings.THREE_EQUAL_AREA and mode != GameSettings.THREE_EQUAL_SIZE:
+		return
+	three_player_layout = mode
+	GameSettings.set_three_player_layout(mode)
+	_apply_layout()
 
 
 func _create_player(index: int, center: Vector3, radius: float, cell: Control) -> void:
@@ -190,6 +260,8 @@ func _create_player(index: int, center: Vector3, radius: float, cell: Control) -
 
 	state.eliminated.connect(_on_player_eliminated)
 	state.research_completed.connect(_on_research_completed.bind(index))
+	# 十一阶段：无人机主体生产完成 → 若「自动起飞」开启且飞控为自动，则自动发射
+	state.drone_produced.connect(_on_drone_produced.bind(index))
 
 	var svc := SubViewportContainer.new()
 	svc.stretch = true
@@ -296,7 +368,37 @@ func _mouse_click_gather(index: int, rig: PlayerRig) -> void:
 	var point: Vector3 = rig.ground_at(local)
 	if not is_finite(point.x):
 		return
+	# 十一阶段：点击弩炮设施 → 打开瞄准面板；否则按 1 名 NPC 的规则指派采集
+	click_world(index, point)
+
+
+## 十一阶段：世界点击统一入口（鼠标左键 / 手柄圆形光标 A）。
+## 命中己方弩炮设施（水平距离 ≤ BALLISTA_CLICK_RADIUS）时打开弩炮瞄准面板；否则指派采集。
+func click_world(index: int, point: Vector3) -> void:
+	if finished or menu_open:
+		return
+	if index < 0 or index >= players.size():
+		return
+	var st: PlayerState = players[index]
+	if st == null or not st.alive or st.island == null:
+		return
+	if _try_click_ballista(index, point):
+		return
 	order_gather(index, point)
+
+
+func _try_click_ballista(index: int, point: Vector3) -> bool:
+	var st: PlayerState = players[index]
+	if st.ballista_level <= 0 or st.ballista_nodes.is_empty():
+		return false
+	var node = st.ballista_nodes[st.ballista_nodes.size() - 1]
+	if not is_instance_valid(node):
+		return false
+	var pos: Vector3 = (node as Node3D).global_position
+	if Vector2(point.x - pos.x, point.z - pos.z).length() <= GameConst.BALLISTA_CLICK_RADIUS:
+		open_aim_panel(index)
+		return true
+	return false
 
 
 # ---------------------------------------------------------------- 菜单 / 结束
@@ -481,6 +583,8 @@ func _drone_taken_down(drone: Drone, defender_index: int) -> void:
 
 # ---------------------------------------------------------------- 玩家操作
 
+## 十一阶段：每次点击只指派 1 名 NPC——优先闲置 NPC；没有闲置则从另一工种调拨 1 名
+## （砍树 → 从挖矿调拨；挖矿 → 从砍树调拨）；若全部已在目标工种则不重复指派。
 func order_gather(index: int, point: Vector3) -> void:
 	if finished or menu_open:
 		return
@@ -499,18 +603,50 @@ func order_gather(index: int, point: Vector3) -> void:
 	if best == null:
 		rigs[index].hud.flash_hint("这里附近没有可采集的资源")
 		return
+	var want_mine: bool = best.subsurface
+	var pick: Worker = null
+	var from_idle := false
+	var best_d := INF
+	# 1) 闲置 NPC 优先（无目标/未分配）
 	for w in st.workers:
-		if is_instance_valid(w):
-			w.assign(best)
-	if best.subsurface:
-		rigs[index].hud.flash_hint("NPC 进入矿场内部采集（同时采集铁/铜等矿物）")
+		if not is_instance_valid(w):
+			continue
+		if w.is_idle():
+			var d: float = w.global_position.distance_to(best.global_position)
+			if d < best_d:
+				best_d = d
+				pick = w
+				from_idle = true
+	# 2) 没有闲置：从另一工种调拨 1 名（砍树←挖矿 / 挖矿←砍树）
+	if pick == null:
+		for w in st.workers:
+			if not is_instance_valid(w):
+				continue
+			var other_job: bool = w.is_chopping() if want_mine else w.is_mining()
+			if other_job:
+				var d2: float = w.global_position.distance_to(best.global_position)
+				if d2 < best_d:
+					best_d = d2
+					pick = w
+	if pick == null:
+		rigs[index].hud.flash_hint("没有可调拨的 NPC：全部都在%s" % ("挖矿" if want_mine else "砍树"))
+		return
+	pick.assign(best)
+	if want_mine:
+		if from_idle:
+			rigs[index].hud.flash_hint("已指派 1 名闲置 NPC 去挖矿（进入矿场，同时采集铁/铜）")
+		else:
+			rigs[index].hud.flash_hint("已从砍树调拨 1 名 NPC 去挖矿（进入矿场，同时采集铁/铜）")
 	else:
-		rigs[index].hud.flash_hint("NPC 前往采集：%s" % GameConst.resource_name(best.res_type))
+		if from_idle:
+			rigs[index].hud.flash_hint("已指派 1 名闲置 NPC 去砍树（%s）" % GameConst.resource_name(best.res_type))
+		else:
+			rigs[index].hud.flash_hint("已从挖矿调拨 1 名 NPC 去砍树（%s）" % GameConst.resource_name(best.res_type))
 
 
 func order_gather_nearest(index: int, res_type: int) -> void:
 	var st: PlayerState = players[index]
-	if st.island == null:
+	if st == null or st.island == null:
 		return
 	var best: ResourceNode = null
 	var best_d := 100000.0
@@ -523,6 +659,8 @@ func order_gather_nearest(index: int, res_type: int) -> void:
 			best = node
 	if best != null:
 		order_gather(index, best.global_position)
+	else:
+		rigs[index].hud.flash_hint("没有可采集的%s" % GameConst.resource_name(res_type))
 
 
 func build_ballista(index: int) -> void:
@@ -789,6 +927,9 @@ func _ops_confirm(index: int, row: int) -> void:
 		4:
 			launch_drone(index)
 		5:
+			# 十一阶段：自动起飞开/关（仅自动飞控）
+			toggle_auto_launch(index)
+		6:
 			reload_interceptor(index)
 		_:
 			open_program_panel(index)
@@ -1061,8 +1202,9 @@ func mount_bomb(index: int) -> void:
 	if not st.tech_done("drone_bomb"):
 		rigs[index].hud.flash_hint("需先研究「无人机航弹」")
 		return
-	if not st.drone_ready:
-		rigs[index].hud.flash_hint("请先生产无人机主体")
+	# 十一阶段：允许在生产前/生产中预先挂载（配合「自动起飞」：生产完成即自动升空，来不及临时挂弹）
+	if st.drone != null and is_instance_valid(st.drone):
+		rigs[index].hud.flash_hint("无人机执行中，任务结束后再挂载航弹")
 		return
 	var slots: int = st.bomb_slots()
 	if st.drone_bombs >= slots:
@@ -1095,10 +1237,69 @@ func cycle_drone_controller(index: int) -> void:
 	rigs[index].hud.flash_hint("飞控模块：%s" % _controller_label(st.drone_controller))
 
 
+## 十一阶段：切换「自动起飞」开关（仅自动飞控可用）。
+## 开启后，无人机主体生产完成时自动发射飞向随机敌方岛屿；若当前已生产完成则立刻起飞。
+func toggle_auto_launch(index: int) -> bool:
+	if finished:
+		return false
+	var st: PlayerState = players[index]
+	if st == null or not st.alive:
+		return false
+	if not st.tech_done("drone_autopilot"):
+		rigs[index].hud.flash_hint("需先研究「无人机自动飞控」")
+		return false
+	if st.drone_controller != "auto":
+		rigs[index].hud.flash_hint("自动起飞仅适用于自动飞控：请先把飞控模块切换为自动飞控")
+		return false
+	st.drone_auto_launch = not st.drone_auto_launch
+	st.emit_changed()
+	if st.drone_auto_launch:
+		if st.drone_has_bomb:
+			rigs[index].hud.flash_hint("自动起飞：已开启（生产完成后自动飞向敌方岛屿）")
+		else:
+			rigs[index].hud.flash_hint("自动起飞：已开启（当前未挂载航弹，可先挂载再开始生产）")
+		# 已经生产好但还没起飞的无人机：开启后立刻自动起飞
+		if st.drone_ready and st.drone_production_timer <= 0.0:
+			_try_auto_launch(index)
+	else:
+		rigs[index].hud.flash_hint("自动起飞：已关闭（需手动发射）")
+	return st.drone_auto_launch
+
+
+## 十一阶段：无人机主体生产完成回调 → 触发自动起飞判定。
+func _on_drone_produced(index: int) -> void:
+	_try_auto_launch(index)
+
+
+## 十一阶段：自动起飞判定——自动飞控 + 自动起飞开启 + 主体就绪 + 无在飞无人机 + 有存活敌人时自动发射。
+func _try_auto_launch(index: int) -> Drone:
+	if finished or index < 0 or index >= players.size():
+		return null
+	var st: PlayerState = players[index]
+	if st == null or not st.alive:
+		return null
+	if not st.drone_auto_launch or st.drone_controller != "auto" or not st.tech_done("drone_autopilot"):
+		return null
+	if not st.drone_ready or st.drone_production_timer > 0.0:
+		return null
+	if st.drone != null and is_instance_valid(st.drone):
+		return null
+	if _alive_enemy_indices(st).is_empty():
+		rigs[index].hud.flash_hint("自动起飞待命：当前没有可攻击的敌方目标")
+		return null
+	var launched := launch_drone(index, {"controller": "auto"})
+	if launched != null:
+		if launched.bombs <= 0:
+			rigs[index].hud.flash_hint("自动起飞：无人机已升空（未挂载航弹，不会造成伤害）")
+		else:
+			rigs[index].hud.flash_hint("自动起飞：无人机已升空，飞向随机敌方岛屿")
+	return launched
+
+
 func _controller_label(controller: String) -> String:
 	match controller:
 		"auto":
-			return "自动飞控（70% 飞丢）"
+			return "自动飞控（50% 飞丢）"
 		"remote":
 			return "远控飞控（雷达 30×30）"
 		"programmable":
@@ -1188,7 +1389,7 @@ func launch_drone(index: int, override: Dictionary = {}) -> Drone:
 		rigs[index].hud.show_radar(drone)
 	# 发射后关闭面板，避免面板输入路由阻塞无人机方向控制
 	rigs[index].hud.close_panel()
-	var lost_text := "（自动飞控有 70% 概率飞丢）" if controller == "auto" else ""
+	var lost_text := "（自动飞控：成功/失败各 50%）" if controller == "auto" else ""
 	if controller == "programmable" and program != null:
 		rigs[index].hud.flash_hint("编程飞控已发射：%s" % program.summary())
 	else:

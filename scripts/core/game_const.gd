@@ -94,6 +94,13 @@ const BALLISTA_AIM_HOLD_RATE_MAX := 14.0
 const BALLISTA_AIM_OFFSET_MIN := 8.0
 const BALLISTA_AIM_OFFSET_MAX := 22.0
 const BALLISTA_AIM_OFFSET_REROLL_MIN_DELTA := 4.0
+## 十一阶段：鼠标/手柄光标点击弩炮设施打开瞄准面板的判定半径（水平面距离）
+const BALLISTA_CLICK_RADIUS := 4.8
+## 十一阶段：研究/作战/积木面板长按上下键连续切换（按下立即 1 行 → 延迟 0.35 秒后 8→18 行/秒加速）
+const PANEL_NAV_HOLD_DELAY := 0.35
+const PANEL_NAV_HOLD_RAMP := 0.9
+const PANEL_NAV_HOLD_RATE_START := 8.0
+const PANEL_NAV_HOLD_RATE_MAX := 18.0
 
 ## 研究树（顺序即面板顺序）
 const RESEARCH_TECHS: Array = [
@@ -141,7 +148,7 @@ const RESEARCH_TECHS: Array = [
 	},
 	{
 		"id": "drone_autopilot", "name": "无人机自动飞控",
-		"desc": "自动飞向敌岛随机目标；有 70% 概率飞丢",
+		"desc": "自动飞向敌岛随机目标；成功/失败各 50% 概率（失败则飞丢）",
 		"cost": {"wood": 25, "iron": 20, "copper": 30},
 		"time": 20.0, "requires": ["drone_factory"], "placeholder": false,
 	},
@@ -241,7 +248,8 @@ const DRONE_BLOCKS: Array = [
 		"type": "return_home", "name": "返航",
 	},
 ]
-const AUTOPILOT_LOST_CHANCE := 0.7
+## 十一阶段：自动飞控成功/失败概率各 50%（原 70% 飞丢）；roll < 0.5 判飞丢
+const AUTOPILOT_LOST_CHANCE := 0.5
 const AUTOPILOT_LOST_OFFSET := 70.0
 
 ## 远控雷达

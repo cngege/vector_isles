@@ -17,30 +17,31 @@ main_menu.tscn ──(开始游戏)──> join_screen.tscn ──(≥2 人且�
 
 | 模块 | 职责 | 关键约束 |
 |------|------|----------|
-| `game_const.gd` | 资源表、研究树、弩炮/NPC/无人机/防卫数值、配色 | 数据驱动；新增资源/科技主要改这里 |
+| `game_const.gd` | 资源表、研究树、弩炮/NPC/无人机/防卫数值、配色、自动飞控 50%、面板长按常量、弩炮点击半径 | 数据驱动；新增资源/科技主要改这里 |
+| `game_settings.gd` | 全局设置读写（`GameSettings`）：`load_all/save_all`、三人分屏布局 `get/set_three_player_layout`、布局中文名；兼容 `video/fullscreen`、`audio/volume`，新增 `video/three_player_layout` | 主菜单与对局共用；缺失/非法回退默认（`equal_area`） |
 | `game_session.gd` | 跨场景玩家名单（静态类） | 只由集结界面写入；对局只读（空名单时仅编辑器调试兜底） |
 | `visibility.gd` | **渲染层单一所有者**：公共层 1 + 玩家岛层 2..5 | 所有视觉对象必须经它声明层，禁止手写层号 |
-| `input_source.gd` | 玩家输入源抽象（键鼠/手柄动作语义 + 边沿检测） | 动作映射集中一处；AI/网络玩家可实现同一接口 |
+| `input_source.gd` | 玩家输入源抽象（键鼠/手柄动作语义 + 边沿检测 + `nav_hold_vector()` 持续按住导航） | 动作映射集中一处；AI/网络玩家可实现同一接口 |
 | `join_roster.gd` | 集结规则纯逻辑（人数/准备/锁定） | 不依赖场景树，可单测 |
 | `join_screen.gd` | 设备输入 → 名单；倒计时；写名单并切场景；**返回主菜单**（按钮 / Esc / 手柄 START） | 开战后 `close()` |
 | `gamepad_map.gd` | 逻辑手柄按键映射：标准 XInput 与 Nintendo Switch Pro（AB/XY 交换）检测 | 菜单/输入/提示统一入口 |
 | `ui_style.gd` / `ui_backdrop.gd` | 卡通风 UI 调色板/StyleBox 工具、薄荷绿星光背景绘制 | 六阶段 UI 风格 |
 | `drone_program.gd` | 积木程序数据模型、校验、摘要、JSON 序列化与 `user://` 存档 | 不执行动态代码 |
 | `drone_program_runner.gd` | 积木解释器（5Hz、超时保护），调用 GameManager/Drone 受限接口 | 程序一定结束 |
-| `game_manager.gd` | 岛屿与玩家初始化、分屏、输入路由、研究/NPC/无人机/防卫/胜负/菜单 | 玩家命令（采集/建造/研究/发射）的唯一入口 |
+| `game_manager.gd` | 岛屿与玩家初始化、分屏（含三人两种布局/背景）、输入路由（`click_world` 点击弩炮设施/采集）、研究/NPC/无人机/防卫/胜负/菜单、自动起飞、自动飞控 50% | 玩家命令（采集/建造/研究/发射/自动起飞）的唯一入口 |
 | `island_builder.gd` | 随机地形 + 摆放建筑/资源节点 + 生成环形导航网格 | 只做岛屿组成；网格原语在 `mesh_kit.gd`，建筑与导航在 `buildings.gd` |
 | `mesh_kit.gd` | 通用网格/材质/3D 标签/字体工具库 | 不负责渲染层（由 Visibility 统一写入） |
 | `buildings.gd` | 基地/林场/矿场/研究所/无人机发射塔/苍穹塔/发电厂/弩炮/导航区域 | 构建后写入本岛渲染层 |
-| `player_state.gd` | 资源、研究状态机、研究所、NPC 列表、弩炮/无人机状态、苍穹弹药/等级、瞄准角、结算统计、基地耐久 | 信号 changed / eliminated / research_completed |
+| `player_state.gd` | 资源、研究状态机、研究所、NPC 列表、弩炮/无人机状态（含 `drone_auto_launch`、`drone_produced` 信号）、苍穹弹药/等级、瞄准角、结算统计、基地耐久 | 信号 changed / eliminated / research_completed / drone_produced |
 | `resource_node.gd` | 资源点：树木（地表，有限单棵/采集缩小/耗尽补种）/ 矿脉（`subsurface`，矿场内部，无地表模型，`infinite` 无限可采） | `is_harvestable()` / `subsurface` / `infinite` 供 NPC 判断 |
-| `worker.gd` | NPC 剪纸小人（`Body` 合并纸片网格 + `Marker` + `Shadow`）；IDLE→MOVE→GATHER / MINE_MOVE→MINE→MINE_EXIT；NavigationAgent3D 寻路 + 槽位 + 同岛排斥；矿场内部隐藏采集 | 树木地表采集 1.1 秒；矿场内部隐藏 2.0 秒并同时产出所有矿脉类型；采集后在对应建筑上方飘字 |
-| `drone.gd` | 无人机：自动飞控 / 远控飞控 / 编程飞控 / 30×30 雷达扫描（敌方 + 己方薄荷绿标记） | 挂载枚数 `bombs` 决定伤害与可投次数；远控 36 秒、其余 24 秒；公共层可见 |
+| `worker.gd` | NPC 剪纸小人（`Body` 合并纸片网格 + `Marker` + `Shadow`）；IDLE→MOVE→GATHER / MINE_MOVE→MINE→MINE_EXIT；NavigationAgent3D 寻路 + 槽位 + 同岛排斥；矿场内部隐藏采集；`is_idle()/is_mining()/is_chopping()` 供分配 | 树木地表采集 1.1 秒；矿场内部隐藏 2.0 秒并同时产出所有矿脉类型；采集后在对应建筑上方飘字；目标失效时保持原工种 |
+| `drone.gd` | 无人机：自动飞控（成功/失败各 50%）/ 远控飞控 / 编程飞控 / 30×30 雷达扫描（敌方 + 己方薄荷绿标记） | 挂载枚数 `bombs` 决定伤害与可投次数；远控 36 秒、其余 24 秒；公共层可见 |
 | `interceptor.gd` | “苍穹”拦截导弹 | 命中回调由管理器注入 |
 | `explosion.gd` | 通用爆炸特效 | 层由调用方声明（攻防双方可见） |
 | `projectile.gd` | 弩箭抛物线（时长/弧高可参数化） | 可被拦截（`intercept()`）；命中爆炸+回调 |
-| `player_rig.gd` | 每玩家相机（放大 1.5×，可缩放到 2.2）、手柄圆形光标、屏幕震动、输入状态机（含瞄准面板与无人机引爆） | 状态机：菜单 > 面板 > 无人机遥控（含引爆）> 常规 |
-| `player_hud.gd` | 简化左上角信息（仅岛名+血条）、物资面板（合并资源/研究/NPC/弩炮/目标/苍穹/发电厂/无人机状态）、研究/作战/瞄准面板（含弹道预览）、30×30 雷达屏、低血量红框、受击闪屏、紧凑模式、按设备按键提示、淘汰观战模式 | 每个 HUD 位于该玩家的 SubViewport 内 |
-| `main_menu.gd` | 主菜单（左选项/右 Logo）与设置页（全屏/主音量，ConfigFile 持久化） | 设置改动即时生效并保存 |
+| `player_rig.gd` | 每玩家相机（放大 1.5×，可缩放到 2.2）、手柄圆形光标、屏幕震动、输入状态机（含瞄准面板与无人机引爆、面板长按连发、`click_world` 采集/点弩炮） | 状态机：菜单 > 面板 > 无人机遥控（含引爆）> 常规；F/X 不再打开瞄准面板 |
+| `player_hud.gd` | 简化左上角信息（仅岛名+血条）、物资面板（合并资源/研究/NPC/弩炮/苍穹/发电厂/无人机状态/自动起飞）、研究/作战（8 行）/瞄准面板（含弹道预览）、30×30 雷达屏、低血量红框、受击闪屏、紧凑模式、按设备按键提示、淘汰观战模式 | 每个 HUD 位于该玩家的 SubViewport 内 |
+| `main_menu.gd` | 主菜单（左选项/右 Logo）与设置页（全屏 / 三人分屏切换 / 主音量，`GameSettings` 持久化） | 设置改动即时生效并保存 |
 
 ## 3. 可见性模型（normative）
 
@@ -87,7 +88,14 @@ researching --(研究所被摧毁)--> available（进度取消）
 ## 6. NPC 与资源刷新
 
 - 初始 2 名 NPC；`npc_spawn_timer` **180 秒**归零时若数量 <6 则从矿场刷新 1 名并重置计时。
-- 新 NPC 自动指派最近的合法资源点，玩家可用鼠标/手柄圆形光标重新指派。
+- 新 NPC 自动指派最近的合法资源点；玩家用鼠标/手柄圆形光标点击资源，或按 1/2/3 采最近木/铁/铜来指派。
+- **十一阶段：每次点击只指派 1 名 NPC**（`GameManager.order_gather` / `click_world`）：
+  1. 优先**闲置** NPC（`Worker.is_idle()`：状态 IDLE 或无有效目标）；
+  2. 没有闲置则从**另一工种**调拨 1 名（砍树←挖矿 / 挖矿←砍树；`is_mining()` / `is_chopping()`），优先离目标最近者；
+  3. 全部已在目标工种时不再重复指派，并提示「没有可调拨的 NPC：全部都在砍树/挖矿」。
+  提示会区分「已指派 1 名闲置 NPC …」与「已从砍树/挖矿调拨 1 名 NPC …」；点击空白处不改变分配。
+  NPC 目标树被其他 NPC 抢采完时 `_tick_move` 按原 `res_type` 继续找同类目标（保持工种，不擅自转去挖矿）。
+  这样 4 名 NPC 可由玩家通过点击分配为 2 砍树 + 2 挖矿，而不再是「点一次全部转工种」。
 - 八阶段建筑布局：`IslandBuilder` 先生成固定建筑占位 `Island.building_sites`（基地/研究所/无人机生产线/苍穹/发电厂/两处弩炮预留位，
   各带半径），林场/矿场在岛屿外环随机尝试 150 个候选位置，选择与所有占位保持间距的位置；树木同样避开建筑占位。
   因此矿场不会生成在无人机生产线等建筑上，未来建造生产线/苍穹/发电厂/弩炮时也不会压在既有建筑/资源上。
@@ -123,11 +131,21 @@ researching --(研究所被摧毁)--> available（进度取消）
   九阶段新增研究「双弹挂架」（`drone_bomb_slot`，需先研究航弹；原显示名「无人机多弹挂架」，科技 id 不变）后 **槽位 2 个**，可挂 2 枚；
   **每枚航弹伤害 60**（旧版 120 的一半），两枚合计 120。`mount_bomb` 每次消耗一份 `DRONE_BOMB_COST` 并 +1 枚，
   槽位满时拒绝并提示（默认槽位满时提示可研究「双弹挂架」）。选择飞控模块（自动/远控/编程，取决于已研究项）。
+  **十一阶段**：`mount_bomb` 不再要求「主体已生产完成」——允许在生产前/生产中**预先挂载**（无人机执行中禁止挂载，提示任务结束后再挂），
+  使自动起飞可以带弹；挂载数在发射时交给无人机并清零。
 - 发射：`GameManager.launch_drone(index, override)`；`override` 仅供测试注入（controller/bombs、兼容旧 has_bomb/lost_roll/target_index）。
   发射时把 `drone_bombs` 交给无人机并清零玩家状态。
-- 自动飞控：**起飞时从存活敌人中随机选择一名**（`_random_enemy_index`；不再有手动选敌），`roll < 0.7` 判飞丢
-  （目标点偏移 70 单位，抵达后仅爆炸无伤害）；否则抵达所选敌岛后随机选择基地/研究所/NPC，**一次投下全部剩余航弹**
-  （1 枚 60 / 2 枚 120）。
+- 自动飞控：**起飞时从存活敌人中随机选择一名**（`_random_enemy_index`；不再有手动选敌），`roll < 0.5` 判飞丢
+  （**十一阶段：成功/失败概率各 50%**，原 0.7；失败时目标点偏移 70 单位，抵达后仅爆炸无伤害）；
+  否则抵达所选敌岛后随机选择基地/研究所/NPC，**一次投下全部剩余航弹**（1 枚 60 / 2 枚 120）。
+- **十一阶段：自动起飞**（`PlayerState.drone_auto_launch`）：作战面板第 6 行 `toggle_auto_launch(index)`；
+  需已研究 `drone_autopilot` 且 `drone_controller == "auto"`，否则拒绝并提示。开启后：
+  - `PlayerState` 在主体生产完成（`drone_ready = true`）时发出 `drone_produced` 信号 → `GameManager._try_auto_launch(index)`
+    → 若自动起飞开启、飞控为自动、主体就绪、无在飞无人机、有存活敌人 → `launch_drone(index, {"controller": "auto"})`（随机选敌，沿用 50% 飞丢）；
+  - 若开启时主体**已生产完成**，则立刻起飞；
+  - 飞控切回远控/编程后自动起飞不生效（开关状态保留，作战面板提示需自动飞控）；
+  - 未挂弹起飞仍会执行，但提示「未挂载航弹，不会造成伤害」；开启时未挂弹也提示可先挂载再开始生产；
+  - 自动起飞会把无人机计入 `drones_launched` 并清空主体/挂载状态。
 - 远控飞控：发射后 HUD 显示 30×30 雷达；方向输入改变航向；**不再在敌方建筑上方自动投弹/接触结算**，
   必须由玩家按 F/X **手动投掷**（`detonate_remote_drone`）：每次按键投 1 枚（对附近敌方设施按 60 伤害结算；
   附近无目标则落空爆炸），投完最后一枚后任务结束，仍有剩余航弹时继续飞行可再投。
@@ -174,36 +192,53 @@ researching --(研究所被摧毁)--> available（进度取消）
 - 九阶段：采集飘字（林场/矿场上方 `木头+10` / `铁+8 铜+8`，1 秒上浮淡出，仅归属玩家可见）；雷达图例与薄荷绿己方标记；无人机制导提示统一为「手动投掷航弹」；弩炮面板显示多个瞄准单位并提示「长按方向键快速调整」。
 - 九阶段修复调整：**弩炮装填冷却显示在瞄准面板**——第 1 行「水平方位：… · 装填中 X.X 秒 / 装填就绪（长按快调）」，装填中第 1 行橙色高亮，HUD 逐帧刷新（十阶段调整：标题不再重复显示冷却）；**每次发射后偏差角重新随机**（`GameManager._roll_ballista_offset`，新偏移与上次至少差 4°）。
 - 十阶段：**控制器断开提示**——监听 `Input.joy_connection_changed`，某玩家（`kind=="gamepad"` 且 `joy_device` 匹配）手柄断开时，只在其分屏 HUD 最上层显示 `DisconnectOverlay`：半透明压暗 + 居中大字「玩家控制器已经断开」+ 160% 描边暖黄字，持续小幅循环缩放（`1.0 ± 0.06`，`sin(t×4.6)` ≈ 1.37 秒/周期）；重连后隐藏，键鼠/其他玩家不受影响。断连提示位于每个玩家自己的 SubViewport 内，不会跨屏。
+- 十一阶段：**面板长按连续切换**——`PlayerRig._panel_input(delta)` 对研究/作战/积木面板：`input.nav_vector()` 边沿立即切 1 行，随后 `_tick_panel_nav_hold(delta)` 读取 `input.nav_hold_vector().y`（持续按住）；延迟 0.35 秒后以 8→18 行/秒线性加速连续切行（`PANEL_NAV_HOLD_*`），松开/换向/开关面板即重置；`hud.nav()` 夹紧在 0..行数-1。瞄准面板继续使用更快的 5→14 步/秒调角。
+  作战面板扩为 **8 行**（第 6 行「自动起飞」开关，第 7 行装填拦截弹，第 8 行编写程序）；HUD 资源面板在无人机生产/就绪行显示「完成后自动起飞 / 自动起飞已开启」。
+  弩炮热键 F/X 不再打开瞄准面板：点击弩炮设施（水平半径 `BALLISTA_CLICK_RADIUS=4.8`）→ `open_aim_panel`，其余位置仍为采集；HUD 提示改为「点击弩炮设施 瞄准发射 / A 采集·点击弩炮」。
 
 ## 10. 分屏与相机
 
 - 每名玩家一个 `SubViewportContainer + SubViewport`，`SubViewport.world_3d` 共享同一 World3D；
   各自 `Camera3D`（cull_mask 只含公共层+本岛层）。
-- 布局：2 人左右；3 人左二右一；4 人 2×2。
+- 布局：2 人左右；**3 人两种方案（设置可切换）**；4 人 2×2。
+  - **等面积三列（默认 `equal_area`）**：`ThreeEqualArea` HBox 三列等宽，每块约 477×810（全屏 1/3 面积；宽高比与 2 人分屏 718×403 不同但面积相同）。
+    修复此前「两人各 1/4、一人 1/2」的分布不均。
+  - **等尺寸居中 + 背景填充（`equal_size`）**：`ThreeEqualSize` HBox：左列 VBox 上下两人（各 718×403）；右列 `ThirdColumn` 内第三人
+    用锚点 `top=0.25 / bottom=0.75`（底偏移 -2 抵消左侧 4px 间隔的一半）与左侧两人**等宽等高**并垂直居中（中心 y≈405）；
+    右侧上下空余区域由 `ThreeCenteredBackdrop`（`UIBackdrop`，深紫 `Color(0.105,0.102,0.160)` + 薄荷星光）铺满填充，位于分屏画面下层。
+  - 方案保存在 `user://settings.cfg` 的 `video/three_player_layout`（`GameSettings`）：主菜单 设置 → 三人分屏 按钮点击切换
+    （`ThreeLayoutButton`，文本「等面积三列（点击切换）」↔「等尺寸居中 + 背景填充（点击切换）」）；`GameManager._ready` 读取，
+    `set_three_player_layout(mode)` 可即时重建布局并写回设置。淘汰一人后 `alive_cells.size()==2` → 回到 2 人左右主区 + 底部缩略条（背景层移除）。
+  - 切换布局时 `_apply_layout` 先把所有 cell 重置为 `PRESET_TOP_LEFT` 锚点，避免从右列锚点布局切回容器布局残留锚点。
+  - 紧凑 HUD 的面板尺寸按视口收窄（`_apply_compact`：`hw ≤ vp.x/2-6`、`hh ≤ vp.y/2-6`，并在视口尺寸变化时重算）：
+    等面积列宽 477 时面板宽 465（x=6..471，不再 480 宽越界 1.5px），研究 14 行 / 作战 8 行/底栏均完整可见（测试断言面板、末行、底栏在视口/面板内）。
 - 相机偏移 (0,28,32)（一阶段 (0,42,48) 的 2/3），实现"岛屿显示放大 1.5×"；焦点限制在本岛范围。
   四阶段缩放上限从 1.6 放宽到 **2.2**，小视口下可缩放到看全整座岛（默认仍 1.0 = 1.5×）。
 
 ## 11. 数据流
 
-- 采集：`order_gather(player, point)` → 本岛最近资源点 → `Worker.assign`（设置导航目标 + 槽位）→
-  `NavigationAgent3D` 路径移动（同岛排斥）→ GATHER → `node.consume(10)` → `PlayerState.add_resource_by_index` → HUD + 资源建筑上方飘字。
+- 采集：`order_gather(player, point)`（或 `click_world`：先判弩炮设施点击）→ 本岛最近资源点 → 按「闲置优先、否则跨工种调拨 1 名」选 1 名 NPC
+  → `Worker.assign`（设置导航目标 + 槽位）→ `NavigationAgent3D` 路径移动（同岛排斥）→ GATHER → `node.consume(10)` → `PlayerState.add_resource_by_index` → HUD + 资源建筑上方飘字。
 - 研究：面板确认 → `GameManager.start_research` → `PlayerState.start_research`（扣费/计时）→
   `research_completed` → 建筑生成 + HUD 提示。
 - 弩炮：`build_ballista`（研究门槛/成本）→ `Buildings.add_ballista` 并把节点记入 `ballista_nodes`；
-  `open_aim_panel` → 调整 `aim_bearing/aim_elevation` → `fire_ballista_aimed` 对每个存活敌人解算、命中容差内的目标
-  （多命中取方位偏差最小）→ 从**弩炮设备位置**发射（攻防双方层）→ 命中/落空 → 伤害 + 爆炸 + 闪屏；可被苍穹拦截。
-- 无人机：`produce_drone` → `mount_bomb`（每次 1 枚，槽位 1/2）→ 选择飞控 → `launch_drone`（自动随机选敌；编程取最近敌；远控任意校验）→
+  `click_world` / `_mouse_click_gather` 命中弩炮设施（≤`BALLISTA_CLICK_RADIUS`）→ `open_aim_panel` → 调整 `aim_bearing/aim_elevation`
+  → `fire_ballista_aimed` 对每个存活敌人解算、命中容差内的目标（多命中取方位偏差最小）→ 从**弩炮设备位置**发射（攻防双方层）
+  → 命中/落空 → 伤害 + 爆炸 + 闪屏；可被苍穹拦截。**F/X 热键仅保留给远控无人机手动投弹，不再打开瞄准面板。**
+- 无人机：`produce_drone` → `mount_bomb`（每次 1 枚，槽位 1/2，可生产前/生产中预挂）→ 选择飞控 → `launch_drone`（自动随机选敌；编程取最近敌；远控任意校验）→
   `Drone` 飞行 → 自动抵达投下全部 / 远控手动逐枚投掷 / 编程每块 1 枚 → `_apply_bomb`（基地按枚数扣血/研究所摧毁/NPC 摧毁+补充）→ `finished` 清理。
+  **自动起飞**：`PlayerState.drone_produced` → `_try_auto_launch` → `launch_drone({"controller":"auto"})`。
 - 胜负：基地耐久归零 → `eliminated` → 清无人机/停 NPC/压暗岛/淘汰提示（不再清目标字段）；若仍有 ≥2 人存活则重排分屏
   （`_apply_layout`，淘汰者缩为底部缩略条）；只剩 1 人 → `finished` → `_show_settlement` 结算画面。
 
 ## 12. 确定性验证
 
-`tests/smoke_test.gd`（headless `--script`，当前 **466 项断言**）覆盖：集结规则、资源/研究状态机、研究所摧毁与修复、
+`tests/smoke_test.gd`（headless `--script`，当前 **561 项断言**）覆盖：集结规则、资源/研究状态机、研究所摧毁与修复、
 随机岛屿/资源刷新、可见性规则、共享环境资源、NPC 刷新上限与最后一名补充、**NPC 导航网格/寻路路径/6 名 NPC 分散站位**、
 弩炮研究门槛与 5/10 伤害、弩炮瞄准面板/弹道预览数据/命中与落空/从设备位置发射、**九阶段多目标瞄准单位/长按快速调角/重开面板不刷新角度/每次发射后偏差角重新随机并按新偏移重新命中/瞄准面板装填冷却显示与就绪态（标题不重复）**、
-无人机生产/航弹/自动飞控 70% 飞丢（注入 lost_roll）/远控雷达 900 格与设备像素/**九阶段雷达己方薄荷绿标记与图例/不自动投弹/手动逐枚投掷/36 秒存活/双弹挂架 60×2 伤害/科技显示名「双弹挂架」**、
+无人机生产/航弹/自动飞控 50% 成功失败（注入 lost_roll）/远控雷达 900 格与设备像素/**九阶段雷达己方薄荷绿标记与图例/不自动投弹/手动逐枚投掷/36 秒存活/双弹挂架 60×2 伤害/科技显示名「双弹挂架」**、
 **树木缩小/耗尽/≤3 棵在林场附近补种（生长动画+距离/净空断言）**、**十阶段：按颜色预置岛名随机且不重复（12 组种子+实际对局）/红蓝不同名/手柄断开仅对应玩家显示断连提示（文案/居中/小幅循环缩放/重连隐藏/4 人隔离）/NPC 剪纸小人结构保留**、
+**十一阶段：研究/作战面板长按连续快速切换（延迟内不重复/按住加速/到底夹紧/松开停止/短按 1 行）；NPC 每次点击只调 1 名（闲置优先、跨工种调拨两个方向、全部已在该工种、目标保持工种）；取消 F 热键+点击弩炮设施打开瞄准面板（鼠标与手柄圆形光标、判定半径、远处不触发）；自动飞控 50% + 自动起飞开关（未研究/非自动拒绝、预挂弹、生产完成自动发射、关闭不发射、已就绪立刻起飞、切回远控不生效）；三人分屏等面积三列面积/尺寸/铺满断言、等尺寸居中（同宽同高/垂直居中/右侧列/左侧半高）、背景层存在与铺满/位于下层、切回移除、设置读写持久化、新对局读取、淘汰重排、设置页按钮切换与文本/持久化**、
 苍穹 15 秒冷却与升级（11 秒）/手动装填与弹药消耗/拦截无人机与弩箭、低血量与受击反馈、**按键提示按设备区分**、**手柄 A 点击菜单/开关/暂停菜单**、
 淘汰缩略与游戏结束画面、结算画面、主菜单左右布局与设置页、**屏幕震动/缩放上限/伤害飘字**、
 暂停菜单、相机 1.5×、分屏/HUD 归属、**建筑占位多种子不重叠**、**矿脉无限可采 / 树木有限+≤3 棵自动补种**、
@@ -222,8 +257,9 @@ researching --(研究所被摧毁)--> available（进度取消）
 
 ## 13. 弩炮瞄准 · 装填与经济（三~六阶段）
 
-- 不再单键智能瞄准：F/X 打开「弩炮瞄准」面板；↑↓ 调整垂直仰角、←→ 调整水平方位（键盘 W/S·A/D，手柄十字键），
-  回车/A 确认发射，Backspace/B 取消。
+- 不再单键智能瞄准：**十一阶段起取消 F/X 热键**——鼠标左键点击 / 手柄圆形光标指向弩炮设施（水平半径 `BALLISTA_CLICK_RADIUS=4.8`）打开「弩炮瞄准」面板；
+  ↑↓ 调整垂直仰角、←→ 调整水平方位（键盘 W/S·A/D，手柄十字键/左摇杆），回车/A 确认发射，Backspace/B 取消。
+  F/X 仍用于远控无人机手动投弹（遥控状态），不再负责打开瞄准面板；点击非弩炮位置仍按 NPC 指派采集处理。
 - 九阶段**长按快速调整**：按下方向键立即走 1 步（`BALLISTA_AIM_STEP=2°`）；持续按住超过 `0.28 秒` 后按
   `5→14 步/秒` 线性加速连续调整（`PlayerRig._tick_aim_hold` + `PlayerInputSource.aim_hold_vector()`，键盘/手柄十字键/左摇杆均可）；
   松开即停。`PlayerRig._panel_input(delta)` 需要 delta 以正确累计长按时间。
@@ -257,8 +293,8 @@ researching --(研究所被摧毁)--> available（进度取消）
 
 - 分屏不再是一次性布局：`_player_cells` 保存每名玩家的 Control（含 SubViewportContainer/相机/HUD），
   `_apply_layout()` 按玩家存活状态重建容器并重挂这些 cell（不销毁视口与场景状态）。
-- 全部存活时按人数布局（2 人左右 / 3 人左二右一 / 4 人 2×2）；出现淘汰者时：
-  - 存活玩家放入上方主区域（占据剩余空间）；
+- 全部存活时按人数布局（2 人左右 / **3 人：等面积三列 或 等尺寸居中+背景填充（设置可切换，见 §10）** / 4 人 2×2）；出现淘汰者时：
+  - 存活玩家放入上方主区域（占据剩余空间）；三人局淘汰一人后变为 2 人左右并移除 `ThreeCenteredBackdrop` 背景层；
   - 被淘汰玩家缩小到底部缩略条（高 138px），视口宽高比随之变化；
   - 淘汰玩家 HUD 进入 `enter_spectator_mode()`：隐藏常规信息/面板/雷达，只保留「游戏结束 你已被淘汰」。
 - 若淘汰后只剩 1 名玩家 → 直接进入结算（不再重排）。
@@ -276,9 +312,9 @@ researching --(研究所被摧毁)--> available（进度取消）
 
 - 场景采用左选项 / 右 Logo 布局：左侧半透明面板放「开始游戏 / 设置 / 退出游戏」与版本号，
   右侧大号「矢量群岛 / 飞控战争 / VECTOR ISLES」。
-- 设置页覆盖在主菜单上：全屏 CheckButton、主音量 HSlider（0-100）与数值 Label；修改即时应用并写入
-  `user://settings.cfg`（`ConfigFile`，video/fullscreen 与 audio/volume）。
-- 应用方式：`DisplayServer.window_set_mode`（headless 下跳过）+ `AudioServer` 主总线音量/静音。
+- 设置页覆盖在主菜单上：全屏 CheckButton、**三人分屏 ThreeLayoutButton（三阶段后新增；点击在「等面积三列」/「等尺寸居中 + 背景填充」间切换）**、主音量 HSlider（0-100）与数值 Label；修改即时应用并写入
+  `user://settings.cfg`（`ConfigFile`，`video/fullscreen`、`video/three_player_layout` 与 `audio/volume`；统一经 `GameSettings` 读写）。
+- 应用方式：`DisplayServer.window_set_mode`（headless 下跳过）+ `AudioServer` 主总线音量/静音；三人分屏方案由 `GameManager._ready` 读取，`set_three_player_layout(mode)` 可即时重建布局并写回设置。
 
 
 ## 18. NPC AI 寻路（四阶段）
@@ -482,6 +518,13 @@ researching --(研究所被摧毁)--> available（进度取消）
   树木补种位置为林场附近的随机空位（距林场 4.2–8.5、最多 11.5，非全岛随机）；远控 36 秒、自动/编程 24 秒；双弹挂架研究后每枚 60、最高 2 枚；弩炮偏差角每次发射后重新随机（±8–22°、与上次至少差 4°）。
 - 十阶段：岛屿名按颜色预置池随机且同局不重复；手柄断开提示只响应运行期 `joy_connection_changed`（不检测开局缺失手柄），
   仅手柄玩家触发、仅影响其自己的分屏区域、重连自动隐藏、不暂停对局；NPC 保持剪纸 2D 纸片人（正面朝 +Z）；瞄准面板冷却只在内容第 1 行显示，标题固定「弩炮瞄准」。
+- 十一阶段：三人分屏方案仅在主菜单设置中切换、对局开始时读取（`set_three_player_layout` 仅供即时重建/测试；对局内无设置入口）；
+  「等尺寸居中」固定为第三人位于右列、与左侧两人等大，空余区域用深紫星光 `UIBackdrop`；「等面积三列」每列约 477×810（全屏 1/3，宽高比与 2 人不同）。
+  面板长按连发仅作用于研究/作战/积木的上下选择（左右重排仍为单步）；瞄准面板用独立的 5→14 步/秒调角。
+  自动飞控成功/失败各 50%；自动起飞只在自动飞控 + 开关开启 + 主体就绪 + 无在飞无人机 + 有存活敌人时触发；已生产完成时开启开关立即起飞；未挂弹起飞会提示且不造成伤害。
+  挂载航弹允许在生产前/生产中预先进行（执行中不可挂载）；`mount_bomb` 不再要求 `drone_ready`。
+  NPC 每次点击只调 1 名（闲置优先，否则跨工种调拨；全部已在目标工种时提示且不重复指派）；「闲置」= 状态 IDLE 或无有效目标（新刷新 NPC 仍会自动采集最近资源）。
+  弩炮点击判定以弩炮设备位置的水平面距离 4.8 为半径（鼠标地面命中点 / 手柄圆形光标位置），F/X 热键不再打开瞄准面板（仍用于远控投弹）。
 - 无物理碰撞模拟（Jolt 已移除），移动均为直接位置更新；无音效、无存档/联机/AI 对手。
 
 ## 34. 品牌 / Logo 与窗口图标
@@ -551,5 +594,39 @@ researching --(研究所被摧毁)--> available（进度取消）
   标题恢复固定「弩炮瞄准」，不再重复显示「· 装填中/就绪」；测试断言标题恒为「弩炮瞄准」且内容行仍显示冷却/就绪。
 - **已知边界**：断连提示只响应运行期 `Input.joy_connection_changed`，不检测开局即缺失手柄（debug/无手柄环境不显示，避免测试/预览误报）；
   岛屿名池按颜色 3 个（同色仅一名玩家，故无需同池去重压力）；断开期间仅显示提示，不暂停对局/不屏蔽其他玩家。
+
+## 37. 十一阶段：面板长按 / 三人分屏 / 自动飞控与自动起飞 / NPC 精确指派 / 点击弩炮
+
+本轮原需求见 `docs/REQUIREMENTS-phase11.md`。核心决策：
+
+- **研究/作战面板长按快速切换**：
+  - `PlayerInputSource.nav_hold_vector()` 返回持续按住的方向（键盘 W/S/↑/↓、A/D/←/→；手柄十字键/左摇杆），`aim_hold_vector()` 改为委托它。
+  - `PlayerRig._panel_input(delta)`：`nav_vector()` 边沿立即切 1 行；`_tick_panel_nav_hold(delta)` 在按住超过
+    `PANEL_NAV_HOLD_DELAY=0.35s` 后按 `8→18 行/秒`（`PANEL_NAV_HOLD_RAMP=0.9s` 线性加速）连续 `hud.nav(axis)`；松开/换向/开关面板重置。
+  - 短按仍只切 1 行；`hud.nav()` 夹紧 0..行数-1；对研究（14 行）/作战（8 行）/积木面板的上下选择生效，左右重排仍单步。
+- **三人分屏两方案（设置可切换）**：
+  - 新 `GameSettings`（`scripts/core/game_settings.gd`）统一读写 `user://settings.cfg`：兼容 `video/fullscreen`、`audio/volume`，新增 `video/three_player_layout`（`equal_area` 默认 / `equal_size`）；缺失/非法回退默认。
+  - 主菜单设置页新增 `ThreeRow/ThreeLayoutButton`：点击在两种方案间切换、保存并更新按钮文字（`three_layout_label`）；面板扩为 700×590、行距 16 以容纳新行；手柄 A 经 `_activate_focus` 可切换。
+  - 方案一 `ThreeEqualArea`：HBox 三列等宽，每块约 `(W-8)/3 × H`（1440×810 下 477×810；面积各约全屏 1/3，最大/最小≈1.002）。
+  - 方案二 `ThreeEqualSize`：HBox 左列 VBox（两人各 718×403）+ 右列 `ThirdColumn`；第三人 cell 锚点 `top=0.25/bottom=0.75`、`offset_bottom=-2`，
+    尺寸与左侧两人一致、垂直居中（中心 y≈404）；`_layout_root` 最底层加 `ThreeCenteredBackdrop`（深紫 `UIBackdrop`，薄荷星光，全屏），
+    右侧上下空余自然露出背景；`_apply_layout` 先重置所有 cell 锚点再按方案重建；淘汰一人后回到 2 人主区 + 底部缩略条并移除背景。
+  - `GameManager._ready` 读 `GameSettings.get_three_player_layout()`；`set_three_player_layout(mode)` 更新内存、写回设置并 `_apply_layout()`。
+- **自动飞控成功/失败各 50%**：`AUTOPILOT_LOST_CHANCE` 0.7→0.5；`drone_autopilot` 科技说明、`_controller_label`、HUD 飞控/资源行、发射提示、
+  README/DESIGN/DRONE_PROGRAMMING 全量改为 50%；测试覆盖 0.49 飞丢 / 0.5 成功；`lost_roll` 注入仍有效（0.1 飞丢、0.99 成功）。
+- **NPC 每次点击只调 1 名**：
+  - `Worker.is_idle()/is_mining()/is_chopping()`；`GameManager.order_gather`：找最近资源（≤16）→ 闲置优先（按离目标最近选 1 名）→ 无闲置则从另一工种调拨 1 名（砍树←挖矿 / 挖矿←砍树）→ 都没有则提示不重复指派；
+    提示区分「已指派 1 名闲置 NPC …」/「已从砍树/挖矿调拨 1 名 NPC …」；鼠标点击、手柄光标 A、1/2/3 键全部走同一逻辑（`order_gather_nearest` → `order_gather`）。
+  - `_tick_move` 在目标被抢采完时按原 `res_type` 重新找同类目标，保持工种；其余状态机（采完/耗尽/矿场循环）不变。
+- **自动飞控「自动起飞」**：
+  - `PlayerState.drone_auto_launch` + 新信号 `drone_produced`（主体生产完成时发出）；作战面板新增第 6 行 `toggle_auto_launch`，行数 7→8，装填拦截至第 7 行、编写程序至第 8 行。
+  - `_try_auto_launch(index)`：require 自动起飞开 + 飞控自动 + 自动飞控科技 + 主体就绪 + 无在飞无人机 + 有存活敌人 → `launch_drone({"controller":"auto"})`（随机选敌、沿用 50% 飞丢）；已就绪时开启立刻起飞；关/切远控不触发；未挂弹提示不造成伤害。
+  - `mount_bomb` 放宽为生产前/生产中可预先挂载（仅执行中禁止），挂载数随发射交给无人机；HUD 第 2 行/资源面板同步提示；`toggle_auto_launch` 未研究/非自动给出明确提示。
+- **取消弩炮热键、点击弩炮设施**：
+  - 删除 `PlayerRig._actions` 中 `fire → open_aim_panel`；`PlayerRig._actions` 的 `gather`（手柄 A）与 `GameManager._mouse_click_gather` 统一走 `GameManager.click_world(index, point)`。
+  - `click_world` 先 `_try_click_ballista`（有弩炮且点击点与最近建造弩炮设备的水平距离 ≤ `BALLISTA_CLICK_RADIUS=4.8` → `open_aim_panel`），否则 `order_gather`；点击远处/半径外不触发，仍为采集。
+  - HUD 键鼠提示改为「左键或 1/2/3 采集（每按一次调 1 名 NPC）· Q 造弩炮 · 点击弩炮设施 瞄准发射 · R 研究所 · T 作战面板」；手柄提示改为「A 采集/点击弩炮 · LB 研究所 · RB 作战」；`fire` 按键名（F/X）保留给远控投弹与按键提示测试。
+- **已知取舍/边界**：三人分屏方案在设置页切换（不在对局中）；自动起飞不带自动生产/自动挂弹（可预挂弹）；未挂弹自动起飞会浪费一架；NPC 初始/新刷新仍自动采集最近资源（真正闲置只在被停止/目标失效时出现），但每次点击「优先闲置、否则跨工种调拨」的规则保证可手动配比；点击弩炮用水平距离近似（非精确模型拾取）。
+
 
 

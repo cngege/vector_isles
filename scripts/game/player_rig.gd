@@ -26,6 +26,10 @@ var _shake_strength := 0.0
 ## 九阶段：弩炮瞄准长按计时（按住方向键超过延迟后连续快速调整）
 var _aim_hold_time := 0.0
 var _aim_hold_active := false
+## 十一阶段：研究/作战/积木面板长按上下键连续切换
+var _panel_nav_hold_time := 0.0
+var _panel_nav_acc := 0.0
+var _panel_nav_dir := 0
 ## 五阶段：手柄受击震动次数（用于测试/统计；键鼠玩家不增加）
 var vibration_count := 0
 
@@ -115,6 +119,7 @@ func _panel_input(delta: float) -> void:
 		return
 	var nav := input.nav_vector()
 	if hud.current_panel() == PlayerHUD.PANEL_AIM:
+		_reset_panel_nav_hold()
 		var side := input.nav_horizontal()
 		if nav.y != 0 or side != 0:
 			game.adjust_aim(state.index, float(side), float(-nav.y))
@@ -133,6 +138,11 @@ func _panel_input(delta: float) -> void:
 	_reset_aim_hold()
 	if nav.y != 0:
 		hud.nav(nav.y)
+		# 十一阶段：按下立即切 1 行；持续按住则进入连续快速切换
+		_panel_nav_hold_time = 0.0
+		_panel_nav_acc = 0.0
+		_panel_nav_dir = nav.y
+	_tick_panel_nav_hold(delta)
 	if hud.current_panel() == PlayerHUD.PANEL_PROGRAM:
 		var side := input.nav_horizontal()
 		if side != 0:
@@ -141,9 +151,48 @@ func _panel_input(delta: float) -> void:
 		game.on_panel_confirm(state.index)
 	if input.just("close"):
 		hud.close_panel()
+		_reset_panel_nav_hold()
 	if input.just("menu"):
 		hud.close_panel()
+		_reset_panel_nav_hold()
 		game.toggle_menu()
+
+
+## 十一阶段：研究/作战/积木面板长按连续切换（按下立即 1 行 → 0.35 秒后 8→18 行/秒加速）。
+func _tick_panel_nav_hold(delta: float) -> void:
+	if input == null:
+		return
+	var axis := input.nav_hold_vector().y
+	if axis == 0:
+		_panel_nav_hold_time = 0.0
+		_panel_nav_acc = 0.0
+		_panel_nav_dir = 0
+		return
+	if axis != _panel_nav_dir:
+		_panel_nav_dir = axis
+		_panel_nav_hold_time = 0.0
+		_panel_nav_acc = 0.0
+	_panel_nav_hold_time += delta
+	if _panel_nav_hold_time <= GameConst.PANEL_NAV_HOLD_DELAY:
+		return
+	var ramp: float = clampf((_panel_nav_hold_time - GameConst.PANEL_NAV_HOLD_DELAY) / GameConst.PANEL_NAV_HOLD_RAMP, 0.0, 1.0)
+	var rate: float = lerpf(GameConst.PANEL_NAV_HOLD_RATE_START, GameConst.PANEL_NAV_HOLD_RATE_MAX, ramp)
+	_panel_nav_acc += rate * delta
+	var moved := 0
+	while _panel_nav_acc >= 1.0:
+		_panel_nav_acc -= 1.0
+		hud.nav(axis)
+		moved += 1
+		if moved > 8:
+			# 极端大 delta 时仍保证不无限循环
+			_panel_nav_acc = 0.0
+			break
+
+
+func _reset_panel_nav_hold() -> void:
+	_panel_nav_hold_time = 0.0
+	_panel_nav_acc = 0.0
+	_panel_nav_dir = 0
 
 
 ## 九阶段：弩炮瞄准长按加速。边沿的一步由 nav 处理；这里处理按住超过延迟后的连续调整。
@@ -168,6 +217,8 @@ func _reset_aim_hold() -> void:
 
 
 func _toggle_panel(mode: String) -> void:
+	_reset_panel_nav_hold()
+	_reset_aim_hold()
 	if hud == null:
 		return
 	if hud.current_panel() == mode:
@@ -179,18 +230,20 @@ func _toggle_panel(mode: String) -> void:
 func _actions() -> void:
 	if input.just("build"):
 		game.build_ballista(state.index)
-	if input.just("fire"):
-		game.open_aim_panel(state.index)
+	# 十一阶段：取消 F/X 热键打开弩炮瞄准面板，改为鼠标/手柄光标点击弩炮设施打开（见 _actions gather 与 GameManager.click_world）
 	if input.just("panel_research"):
 		hud.toggle_panel(PlayerHUD.PANEL_RESEARCH)
+		_reset_panel_nav_hold()
 	if input.just("panel_ops"):
 		hud.toggle_panel(PlayerHUD.PANEL_OPS)
+		_reset_panel_nav_hold()
 	if input.just("panel_resources"):
 		hud.toggle_panel(PlayerHUD.PANEL_RESOURCES)
+		_reset_panel_nav_hold()
 	if input.just("menu"):
 		game.toggle_menu()
 	if input.just("gather"):
-		game.order_gather(state.index, cursor_pos)
+		game.click_world(state.index, cursor_pos)
 	if input.just("gather_wood"):
 		game.order_gather_nearest(state.index, GameConst.RES_WOOD)
 	if input.just("gather_iron"):
