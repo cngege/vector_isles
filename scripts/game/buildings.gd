@@ -142,6 +142,8 @@ static func add_lumber_camp(island: Island, pos: Vector3) -> Node3D:
 	hut.material_override = MeshKit.paper_vertex_material()
 	camp.add_child(hut)
 	MeshKit.label3d(camp, "林场", Vector3(0, 5.2, 0), Color(0.55, 0.9, 0.55), 64)
+	# 十一阶段补充：光标悬停高亮（金色描边 + 地面光环 + 点击提示）
+	_attach_highlight(camp, GameConst.HOVER_PROMPT_LUMBER, 6.55, GameConst.HOVER_RING_RADIUS_LUMBER)
 	island.add_child(camp)
 	Visibility.apply_layers(camp, island.layer_mask)
 	return camp
@@ -200,6 +202,8 @@ static func add_mine_camp(island: Island, pos: Vector3) -> Node3D:
 	# —— 矿灯（发光件，energy 1.2–1.6）：横梁下挂灯 ——
 	_glow_box(camp, Vector3(0.2, 0.2, 0.2), Vector3(0, 2.5, 0.62), Color(1.0, 0.72, 0.35))
 	MeshKit.label3d(camp, "矿场", Vector3(0, 4.5, 0), Color(1.0, 0.78, 0.4), 64)
+	# 十一阶段补充：光标悬停高亮（金色描边 + 地面光环 + 点击提示）
+	_attach_highlight(camp, GameConst.HOVER_PROMPT_MINE, 5.85, GameConst.HOVER_RING_RADIUS_MINE)
 	island.add_child(camp)
 	Visibility.apply_layers(camp, island.layer_mask)
 	return camp
@@ -532,6 +536,8 @@ static func _build_ballista(ballista: Node3D, island: Island, level: int) -> voi
 	tilt_mesh.material_override = MeshKit.paper_vertex_material()
 	tilt.add_child(tilt_mesh)
 	MeshKit.label3d(ballista, "弩炮 Lv.%d" % level, Vector3(0, 4.6, 0), color, 48)
+	# 十一阶段补充：光标悬停高亮（金色描边 + 地面光环 + 点击提示）；升级重建时随旧模型一起重建
+	_attach_highlight(ballista, GameConst.HOVER_PROMPT_BALLISTA, 6.35, GameConst.HOVER_RING_RADIUS_BALLISTA)
 
 
 # ---------------------------------------------------------------- 发电厂（八阶段）
@@ -624,6 +630,15 @@ static func _build_power_plant(parent: Node3D, island: Island, level: int) -> vo
 
 
 # ---------------------------------------------------------------- 细节点缀工具
+
+## 十一阶段补充：给可交互设施（弩炮/林场/矿场）挂悬停高亮子节点 "Highlight"（默认隐藏）。
+## 必须在设施入岛并 Visibility.apply_layers 之前调用，保证描边/光环/提示继承本岛渲染层。
+static func _attach_highlight(building: Node3D, prompt_text: String, prompt_y: float, ring_radius: float) -> FacilityHighlight:
+	var hl := FacilityHighlight.new()
+	building.add_child(hl)
+	hl.setup(building, prompt_text, prompt_y, ring_radius)
+	return hl
+
 
 static func _glow_box(parent: Node3D, size: Vector3, pos: Vector3, color: Color, rot: Vector3 = Vector3.ZERO) -> MeshInstance3D:
 	var mi := MeshKit.box(parent, size, pos, color, rot)

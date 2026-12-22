@@ -76,19 +76,24 @@ func _process(delta: float) -> void:
 		return
 	if game.finished:
 		_set_cursor_visible(false)
+		_clear_hover()
 		return
 	if not state.alive:
 		_set_cursor_visible(false)
+		_clear_hover()
 		return
 	if game.menu_open:
 		_set_cursor_visible(false)
+		_clear_hover()
 		return
 	if hud.is_panel_open():
 		_panel_input(delta)
 		_set_cursor_visible(false)
+		_clear_hover()
 		return
 	var drone: Drone = game.get_remote_drone(state.index)
 	if drone != null:
+		_clear_hover()
 		if input.just("menu"):
 			game.toggle_menu()
 			return
@@ -103,6 +108,7 @@ func _process(delta: float) -> void:
 	_zoom(delta)
 	_cursor(delta)
 	_actions()
+	_update_hover()
 	_update_camera()
 
 
@@ -292,6 +298,29 @@ func _cursor(delta: float) -> void:
 func _set_cursor_visible(visible_now: bool) -> void:
 	if cursor_node:
 		cursor_node.visible = visible_now and input.is_gamepad()
+
+
+## 十一阶段补充：悬停高亮——手柄用圆形光标位置；键鼠用鼠标在本分屏视口内的地面投影点。
+## 由 GameManager.update_hover 统一判定自己岛上的可交互设施（弩炮/林场/矿场）并切换描边高亮。
+func _update_hover() -> void:
+	if game == null or state == null or not game.has_method("update_hover"):
+		return
+	var point := Vector3(INF, 0.0, INF)
+	if input.is_gamepad():
+		point = cursor_pos
+	elif view_container != null and view_container.size.x > 1.0 and view_container.size.y > 1.0:
+		var local: Vector2 = view_container.get_local_mouse_position()
+		if Rect2(Vector2.ZERO, view_container.size).has_point(local):
+			point = ground_at(local)
+	if is_finite(point.x):
+		game.update_hover(state.index, point)
+	else:
+		_clear_hover()
+
+
+func _clear_hover() -> void:
+	if game != null and state != null and game.has_method("clear_hover"):
+		game.clear_hover(state.index)
 
 
 func add_zoom(dz: float) -> void:

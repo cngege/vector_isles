@@ -50,6 +50,7 @@ func _run() -> void:
 	await _test_phase11_assign_and_ballista()
 	await _test_phase11_auto_launch()
 	await _test_phase11_three_player_layout()
+	await _test_phase11_hover_highlight()
 	await _test_drone_program_editing()
 	await _test_game_over_gamepad_return()
 	if failures == 0:
@@ -2551,6 +2552,299 @@ func _test_phase11_three_player_layout() -> void:
 			f.close()
 	else:
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(settings_path))
+
+
+## 设施顶层名称标签（Label3D；Highlight 内的 Prompt 不算）。
+func _facility_label(node: Node) -> Label3D:
+	for child in node.get_children():
+		if child is Label3D:
+			return child as Label3D
+	return null
+
+
+## 十一阶段补充：光标悬停在可交互设施（弩炮/林场/矿场）上的高亮——HUD 屏幕空间金色描边 + 地面光环 + 点击提示。
+func _test_phase11_hover_highlight() -> void:
+	print("-- phase11 hover highlight --")
+	root.size = Vector2i(1440, 810)
+	await process_frame
+	Session.setup_debug(2)
+	var game = load("res://scenes/game.tscn").instantiate()
+	root.add_child(game)
+	await process_frame
+	await process_frame
+	await _step_frames(4, 1.0)
+	var p0: PlayerState = game.players[0]
+	var p1: PlayerState = game.players[1]
+	var rig0: PlayerRig = game.rigs[0]
+	var rig1: PlayerRig = game.rigs[1]
+	rig0.set_process(false)
+	rig1.set_process(false)
+	var hud0: PlayerHUD = rig0.hud
+	# ---- 1) 结构：林场/矿场挂 Highlight（光环 + 提示），不再复制整栋网格做金色外壳 ----
+	var lumber_hl: FacilityHighlight = p0.island.lumber_camp.get_node_or_null("Highlight") as FacilityHighlight
+	var mine_hl: FacilityHighlight = p0.island.mine_camp.get_node_or_null("Highlight") as FacilityHighlight
+	var lumber_label := _facility_label(p0.island.lumber_camp)
+	var mine_label := _facility_label(p0.island.mine_camp)
+	_check(lumber_hl != null and mine_hl != null, "林场/矿场挂载悬停高亮节点 Highlight")
+	_check(hud0._hover_outline != null and hud0._hover_outline is Control and hud0._hover_outline.mouse_filter == Control.MOUSE_FILTER_IGNORE, "HUD 含不拦截鼠标的悬停描边层 HoverOutline")
+	_check(hud0._hover_outline.get_index() < hud0._top_panel.get_index() and hud0._hover_outline.get_index() < hud0._panel.get_index(), "描边层位于 HUD 文字/面板之下（不遮挡 UI）")
+	for item in [["林场", lumber_hl, lumber_label, GameConst.HOVER_PROMPT_LUMBER, GameConst.HOVER_RING_RADIUS_LUMBER], ["矿场", mine_hl, mine_label, GameConst.HOVER_PROMPT_MINE, GameConst.HOVER_RING_RADIUS_MINE]]:
+		var nm: String = item[0]
+		var hl: FacilityHighlight = item[1]
+		var name_lbl: Label3D = item[2]
+		var want_prompt: String = item[3]
+		var ring_r: float = item[4]
+		if hl == null:
+			continue
+		_check(not hl.visible and not hl.is_active(), "%s高亮默认隐藏" % nm)
+		_check(hl.get_child_count() == 2 and hl.get_node_or_null("GroundRing") != null and hl.get_node_or_null("Prompt") != null, "%s高亮只含光环+提示（不复制建筑网格做外壳）" % nm)
+		_check(hl.prompt_text() == want_prompt, "%s提示为「%s」" % [nm, want_prompt])
+		_check(hl.ring_radius() > 0.0 and absf(hl.ring_radius() - ring_r) < 0.02, "%s光环半径贴合建筑占地（%.2f）" % [nm, ring_r])
+		var ring := hl.get_node_or_null("GroundRing") as MeshInstance3D
+		if ring != null and ring.mesh is TorusMesh:
+			var tm := ring.mesh as TorusMesh
+			_check(absf((tm.outer_radius - tm.inner_radius) * 0.5 - GameConst.HOVER_RING_HALF_WIDTH) < 0.01, "%s光环半宽 %.2f" % [nm, GameConst.HOVER_RING_HALF_WIDTH])
+			var rm := ring.material_override as StandardMaterial3D
+			_check(rm != null and rm.shading_mode == BaseMaterial3D.SHADING_MODE_UNSHADED and rm.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA and ring.layers == Visibility.island_layer(0), "%s光环为未受光金纸材质并继承本岛层" % nm)
+		var prompt := hl.get_node_or_null("Prompt") as Label3D
+		_check(prompt != null and prompt.no_depth_test and prompt.layers == Visibility.island_layer(0), "%s提示字不被建筑遮挡（继承本岛层）" % nm)
+		_check(prompt != null and prompt.outline_size >= 12, "%s提示字深紫描边加粗保证可读（%d）" % [nm, prompt.outline_size if prompt != null else 0])
+		if prompt != null and name_lbl != null:
+			_check(prompt.position.y - name_lbl.position.y >= 1.25, "%s提示位于原名标签上方不重叠（Δy=%.2f）" % [nm, prompt.position.y - name_lbl.position.y])
+	# 弩炮：建造后挂高亮（底座+弓身合并为同一投影凸包）
+	p0.research["ballista"] = "done"
+	p0._refresh_research_states()
+	p0.add_resource("wood", 300)
+	p0.add_resource("iron", 300)
+	p0.add_resource("copper", 300)
+	game.build_ballista(0)
+	var bnode: Node3D = p0.ballista_nodes[0] as Node3D
+	var bhl: FacilityHighlight = bnode.get_node_or_null("Highlight") as FacilityHighlight
+	var blabel := _facility_label(bnode)
+	_check(bhl != null and bhl.prompt_text() == GameConst.HOVER_PROMPT_BALLISTA and not bhl.visible, "弩炮提示「点击：瞄准发射」且默认隐藏")
+	_check(bhl != null and bhl.get_child_count() == 2 and absf(bhl.ring_radius() - GameConst.HOVER_RING_RADIUS_BALLISTA) < 0.02, "弩炮高亮只含光环+提示（半径 %.2f）" % GameConst.HOVER_RING_RADIUS_BALLISTA)
+	if bhl != null and blabel != null:
+		_check((bhl.get_node("Prompt") as Label3D).position.y - blabel.position.y >= 1.25, "弩炮提示位于「弩炮 Lv.x」标签上方（Δy=%.2f）" % ((bhl.get_node("Prompt") as Label3D).position.y - blabel.position.y))
+	_check(bhl != null and (bhl.get_node("GroundRing") as MeshInstance3D).layers == Visibility.island_layer(0), "弩炮光环继承本岛渲染层")
+	# ---- 2) 悬停判定：林场 → 矿场 → 弩炮 → 半径边界 → 空白 ----
+	rig0.focus = p0.island.lumber_camp.global_position
+	rig0.focus_limit = 0.0
+	rig0.zoom = 1.0
+	rig0._update_camera()
+	await process_frame
+	game.update_hover(0, p0.island.lumber_camp.global_position + Vector3(1.0, 0.0, -0.5))
+	await process_frame
+	await process_frame
+	_check(lumber_hl.is_active() and lumber_hl.visible, "光标移到林场 → 林场高亮显示")
+	_check(lumber_label != null and not lumber_label.visible, "悬停林场时隐藏原名标签（改由「点击：指派砍伐」提示接替，避免被描边压住）")
+	_check(not mine_hl.is_active() and not bhl.is_active(), "只高亮光标所在的一个设施")
+	_check(game.hover_facility(0) == lumber_hl, "hover_facility 记录当前高亮设施")
+	# HUD 屏幕空间描边：设施纸片网格投影凸包 → 屏幕多边形
+	_check(hud0._hover_outline.visible, "悬停时 HUD 描边层显示")
+	var hs: int = hud0._hover_outline.hull_size()
+	_check(hs >= 3, "描边取设施纸片网格投影凸包（%d 个顶点）" % hs)
+	var pts: PackedVector2Array = hud0._hover_outline.hull_screen_points()
+	_check(pts.size() == hs and pts.size() >= 3, "凸包顶点可投影为屏幕多边形（%d 个）" % pts.size())
+	if pts.size() >= 3:
+		var min_p := Vector2(INF, INF)
+		var max_p := Vector2(-INF, -INF)
+		for sp in pts:
+			min_p = Vector2(minf(min_p.x, sp.x), minf(min_p.y, sp.y))
+			max_p = Vector2(maxf(max_p.x, sp.x), maxf(max_p.y, sp.y))
+		var center: Vector2 = (min_p + max_p) * 0.5
+		var expect: Vector2 = rig0.camera.unproject_position(p0.island.lumber_camp.global_position + Vector3(0.0, 1.6, 0.0))
+		var vp: Vector2 = hud0.get_viewport_rect().size
+		_check(center.distance_to(expect) < 90.0, "描边轮廓包围林场（中心 %s / 预期 %s）" % [str(center), str(expect)])
+		_check(Rect2(Vector2.ZERO, vp).encloses(Rect2(min_p, max_p - min_p)), "描边轮廓位于本玩家视口内（%s）" % str(Rect2(min_p, max_p - min_p)))
+		_check((max_p.x - min_p.x) > 60.0 and (max_p.y - min_p.y) > 60.0, "描边轮廓包住整栋建筑（%.0f×%.0f）" % [max_p.x - min_p.x, max_p.y - min_p.y])
+	_check(hud0._hover_outline._t > 0.0, "描边轮廓呼吸脉冲随帧推进（t=%.3f）" % hud0._hover_outline._t)
+	# 切到矿场：相机对准矿场后描边切换到矿场轮廓
+	rig0.focus = p0.island.mine_camp.global_position
+	rig0._update_camera()
+	await process_frame
+	game.update_hover(0, p0.island.mine_camp.global_position)
+	await process_frame
+	await process_frame
+	_check(mine_hl.is_active() and not lumber_hl.is_active(), "光标移到矿场 → 矿场高亮、林场取消")
+	_check(lumber_label.visible and not mine_label.visible, "切换高亮时恢复林场原标签、隐藏矿场原标签")
+	_check(hud0._hover_outline.visible and hud0._hover_outline.hull_size() >= 3, "描边切换到矿场轮廓（%d 个顶点）" % hud0._hover_outline.hull_size())
+	# 切到弩炮
+	rig0.focus = bnode.global_position
+	rig0._update_camera()
+	await process_frame
+	game.update_hover(0, bnode.global_position + Vector3(1.0, 0.0, 1.0))
+	await process_frame
+	await process_frame
+	_check(bhl.is_active() and not mine_hl.is_active(), "光标移到弩炮 → 弩炮高亮、矿场取消")
+	_check(mine_label.visible and blabel != null and not blabel.visible, "切换高亮时恢复矿场原标签、隐藏弩炮原标签")
+	_check(hud0._hover_outline.visible and hud0._hover_outline.hull_size() >= 3, "描边切换到弩炮轮廓（%d 个顶点）" % hud0._hover_outline.hull_size())
+	# 半径边界
+	game.update_hover(0, p0.island.lumber_camp.global_position + Vector3(GameConst.HOVER_RADIUS_LUMBER + 0.8, 0.0, 0.0))
+	await process_frame
+	_check(not lumber_hl.is_active() and game.hover_facility(0) == null, "超出林场悬停半径不高亮")
+	_check(not hud0._hover_outline.visible and hud0._hover_outline.hull_size() == 0, "移出设施后描边层隐藏并清空轮廓")
+	game.update_hover(0, p0.island.lumber_camp.global_position + Vector3(GameConst.HOVER_RADIUS_LUMBER - 0.3, 0.0, 0.0))
+	_check(lumber_hl.is_active(), "悬停半径内触发林场高亮")
+	_check(not lumber_label.visible, "半径内悬停林场同样隐藏原名标签")
+	game.update_hover(0, p0.island.mine_camp.global_position + Vector3(0.0, 0.0, GameConst.HOVER_RADIUS_MINE - 0.2))
+	_check(mine_hl.is_active() and not lumber_hl.is_active(), "悬停半径内触发矿场高亮")
+	game.update_hover(0, Vector3(9999.0, 0.0, 9999.0))
+	await process_frame
+	_check(not mine_hl.is_active() and not lumber_hl.is_active() and game.hover_facility(0) == null, "光标移到空白处清除高亮")
+	_check(lumber_label.visible and mine_label.visible, "清除高亮后恢复设施原名标签")
+	# 仅判定自己的设施
+	var p1_lumber_hl: FacilityHighlight = p1.island.lumber_camp.get_node_or_null("Highlight") as FacilityHighlight
+	var p1_mine_hl: FacilityHighlight = p1.island.mine_camp.get_node_or_null("Highlight") as FacilityHighlight
+	game.update_hover(0, p1.island.lumber_camp.global_position)
+	_check(game.hover_facility(0) == null and not p1_lumber_hl.is_active(), "P0 指向 P1 的林场不会高亮（只判定自己岛）")
+	game.update_hover(1, p1.island.lumber_camp.global_position)
+	_check(p1_lumber_hl.is_active() and not lumber_hl.is_active(), "P1 指向自己的林场 → 仅 P1 林场高亮")
+	game.update_hover(1, Vector3(9999.0, 0.0, 9999.0))
+	_check(not p1_lumber_hl.is_active(), "P1 移开后清除")
+	# 呼吸脉冲：光环/提示透明度随相位变化
+	game.update_hover(0, p0.island.lumber_camp.global_position)
+	lumber_hl.set_process(false)
+	lumber_hl._apply_pulse(0.0)
+	var ring_mat := (lumber_hl.get_node("GroundRing") as MeshInstance3D).material_override as StandardMaterial3D
+	var prompt_node := lumber_hl.get_node("Prompt") as Label3D
+	var ra: Color = ring_mat.albedo_color
+	var pa: float = prompt_node.modulate.a
+	lumber_hl._apply_pulse(0.34)  # sin(1.564) ≈ 1 → 最亮
+	_check(ring_mat.albedo_color.a > ra.a, "地面光环透明度随呼吸脉冲变化（%.2f → %.2f）" % [ra.a, ring_mat.albedo_color.a])
+	_check(prompt_node.modulate.a > pa, "提示字亮度随呼吸脉冲变化（%.2f → %.2f）" % [pa, prompt_node.modulate.a])
+	lumber_hl.set_process(true)
+	game.update_hover(0, Vector3(9999.0, 0.0, 9999.0))
+	await process_frame
+	# ---- 3) 键鼠鼠标悬停端到端（真实鼠标事件 + 相机对准设施）----
+	rig0.focus = p0.island.lumber_camp.global_position
+	rig0.focus_limit = 0.0
+	rig0.zoom = 1.0
+	rig0._update_camera()
+	await process_frame
+	var vc_rect: Rect2 = rig0.view_container.get_global_rect()
+	var local_l: Vector2 = rig0.camera.unproject_position(p0.island.lumber_camp.global_position + Vector3(0.0, 1.0, 0.0))
+	_mouse_move(vc_rect.position + local_l)
+	await _step_frames(2)
+	await process_frame
+	rig0._process(0.016)
+	await process_frame
+	await process_frame
+	_check(lumber_hl.is_active() and game.hover_facility(0) == lumber_hl, "鼠标移到林场上 → 林场高亮（键鼠端到端）")
+	_check(hud0._hover_outline.visible and hud0._hover_outline.hull_size() >= 3, "键鼠悬停时描边层显示林场轮廓")
+	# 移到弩炮
+	rig0.focus = bnode.global_position
+	rig0._update_camera()
+	await process_frame
+	local_l = rig0.camera.unproject_position(bnode.global_position + Vector3(0.0, 1.0, 0.0))
+	_mouse_move(vc_rect.position + local_l)
+	await _step_frames(2)
+	await process_frame
+	rig0._process(0.016)
+	await process_frame
+	await process_frame
+	_check(bhl.is_active() and not lumber_hl.is_active(), "鼠标移到弩炮上 → 弩炮高亮（键鼠端到端）")
+	_check(hud0._hover_outline.visible and hud0._hover_outline.hull_size() >= 3, "键鼠悬停时描边层显示弩炮轮廓")
+	# 鼠标移出自己的分屏区域 → 清除
+	_mouse_move(Vector2(1430.0, 400.0))
+	await _step_frames(2)
+	await process_frame
+	rig0._process(0.016)
+	await process_frame
+	await process_frame
+	_check(game.hover_facility(0) == null and not bhl.is_active(), "鼠标移出本分屏视口 → 清除高亮")
+	_check(not hud0._hover_outline.visible, "键鼠移出后描边层隐藏")
+	# ---- 4) 手柄圆形光标悬停端到端 ----
+	rig1.focus = p1.island.mine_camp.global_position
+	rig1.focus_limit = 0.0
+	rig1.zoom = 1.0
+	rig1._update_camera()
+	await process_frame
+	rig1.cursor_pos = p1.island.mine_camp.global_position + Vector3(0.4, 0.0, 0.4)
+	rig1._process(0.016)
+	await process_frame
+	await process_frame
+	_check(p1_mine_hl.is_active() and game.hover_facility(1) == p1_mine_hl, "手柄光标移到矿场 → 矿场高亮（手柄端到端）")
+	_check(rig1.cursor_node.visible, "手柄圆形光标在悬停时可见")
+	_check(rig1.hud._hover_outline.visible and rig1.hud._hover_outline.hull_size() >= 3, "手柄悬停时该玩家描边层显示矿场轮廓")
+	_check(not p1_lumber_hl.is_active() and game.hover_facility(0) == null, "手柄悬停只影响自己岛，不串到其他玩家")
+	rig1.cursor_pos = p1.island.lumber_camp.global_position + Vector3(0.5, 0.0, 0.5)
+	rig1._process(0.016)
+	await process_frame
+	await process_frame
+	_check(p1_lumber_hl.is_active() and not p1_mine_hl.is_active(), "手柄光标移到林场 → 切换为林场高亮")
+	rig1.cursor_pos = Vector3(9999.0, 0.25, 9999.0)
+	rig1._process(0.016)
+	await process_frame
+	await process_frame
+	_check(game.hover_facility(1) == null and not p1_lumber_hl.is_active(), "手柄光标移开 → 清除高亮")
+	_check(not rig1.hud._hover_outline.visible, "手柄移开后描边层隐藏")
+	# 打开面板时自动清除悬停
+	rig1.cursor_pos = p1.island.mine_camp.global_position
+	rig1._process(0.016)
+	await process_frame
+	await process_frame
+	_check(p1_mine_hl.is_active() and rig1.hud._hover_outline.visible, "重新悬停矿场（准备测试面板清除）")
+	rig1.hud.open_panel(PlayerHUD.PANEL_RESOURCES)
+	rig1._process(0.016)
+	await process_frame
+	await process_frame
+	_check(not p1_mine_hl.is_active() and game.hover_facility(1) == null, "打开面板时清除悬停高亮")
+	_check(not rig1.hud._hover_outline.visible, "打开面板时描边层隐藏")
+	rig1.hud.close_panel()
+	# ---- 5) 弩炮升级重建后高亮仍然有效 ----
+	rig0.focus = bnode.global_position
+	rig0.focus_limit = 0.0
+	rig0.zoom = 1.0
+	rig0._update_camera()
+	await process_frame
+	game.update_hover(0, bnode.global_position)
+	await process_frame
+	await process_frame
+	_check(bhl.is_active() and hud0._hover_outline.visible, "升级前弩炮高亮与描边生效")
+	p0.add_resource("wood", 300)
+	p0.add_resource("iron", 300)
+	p0.add_resource("copper", 300)
+	game.build_ballista(0)
+	_check(p0.ballista_level == 2, "弩炮升级到 Lv2（原设备原地重建）")
+	var bhl2: FacilityHighlight = bnode.get_node_or_null("Highlight") as FacilityHighlight
+	_check(bhl2 != null and bhl2 != bhl and bhl2.get_child_count() == 2, "升级重建后重新挂载高亮（光环+提示）")
+	_check(not is_instance_valid(bhl), "旧高亮随旧模型释放")
+	game.update_hover(0, bnode.global_position)
+	await process_frame
+	await process_frame
+	_check(bhl2 != null and bhl2.is_active() and game.hover_facility(0) == bhl2, "升级后悬停弩炮仍能高亮新模型")
+	_check(bhl2 != null and bhl2.prompt_text() == GameConst.HOVER_PROMPT_BALLISTA, "升级后提示仍为「点击：瞄准发射」")
+	_check(hud0._hover_outline.visible and hud0._hover_outline.hull_size() >= 3, "升级后描边轮廓用新模型重新计算（%d 个顶点）" % hud0._hover_outline.hull_size())
+	# 淘汰清除：P1 悬停时被淘汰 → 高亮与描边清除
+	rig1.focus = p1.island.mine_camp.global_position
+	rig1.focus_limit = 0.0
+	rig1.zoom = 1.0
+	rig1._update_camera()
+	await process_frame
+	rig1.cursor_pos = p1.island.mine_camp.global_position
+	rig1._process(0.016)
+	await process_frame
+	await process_frame
+	_check(p1_mine_hl.is_active() and rig1.hud._hover_outline.visible, "P1 悬停矿场（准备测试淘汰清除）")
+	var p1_mine_label := _facility_label(p1.island.mine_camp)
+	_check(p1_mine_label != null and not p1_mine_label.visible, "P1 悬停矿场时隐藏其原名标签")
+	p1.take_damage(99999)
+	await _step_frames(8, 1.0)
+	_check(not is_instance_valid(p1_mine_hl) or not p1_mine_hl.is_active(), "被淘汰后清除其悬停高亮")
+	_check(game.hover_facility(1) == null, "淘汰玩家不再保留悬停记录")
+	_check(not rig1.hud._hover_outline.visible, "被淘汰后描边层隐藏")
+	_check(p1_mine_label != null and p1_mine_label.visible, "淘汰清除高亮后恢复名称标签")
+	root.remove_child(game)
+	game.queue_free()
+	await process_frame
+	Session.reset()
+
+
+func _mouse_move(screen_pos: Vector2) -> void:
+	var ev := InputEventMouseMotion.new()
+	ev.position = screen_pos
+	ev.global_position = screen_pos
+	Input.parse_input_event(ev)
 
 
 func _key_event(keycode: int, pressed: bool) -> InputEventKey:

@@ -7,4 +7,4 @@
 - [docs/MCP.md](docs/MCP.md)
 - [docs/DESIGN.md](docs/DESIGN.md)
 
-关键约定：Godot 4.7.2 纯 GDScript；提交前跑 `tests/smoke_test.gd`（当前 561 断言）；改 UI/数值要同步 README/DESIGN/截图/测试；不要提交 `.godot/`、`exe/`、`.dsh/`、临时 `~*.dll`。
+关键约定：Godot 4.7.2 纯 GDScript；提交前跑 `tests/smoke_test.gd`（当前 644 断言）；改 UI/数值要同步 README/DESIGN/截图/测试；不要提交 `.godot/`、`exe/`、`.dsh/`、临时 `~*.dll`。

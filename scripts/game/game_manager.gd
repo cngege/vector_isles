@@ -25,6 +25,8 @@ var elimination_order: Array = []
 var _changing_scene := false
 ## 九阶段：采集飘字合并缓冲（key = "玩家:wood|mine"）
 var _resource_gain_buffer: Dictionary = {}
+## 十一阶段补充：每位玩家当前悬停高亮的可交互设施（key = 玩家索引，value = FacilityHighlight 或 null）
+var _hover_highlights: Dictionary = {}
 ## 十阶段：本局已使用的岛屿名（生成时保证玩家之间不重名）
 var _used_island_names: Dictionary = {}
 ## 十一阶段：三人分屏方案（equal_area = 等面积三列 / equal_size = 等尺寸居中 + 背景填充），来自设置
@@ -38,6 +40,7 @@ func _ready() -> void:
 	rng.randomize()
 	_used_island_names.clear()
 	_resource_gain_buffer.clear()
+	_hover_highlights.clear()
 	# 十一阶段：读取主菜单设置中的三人分屏方案（缺省等面积三列）
 	three_player_layout = GameSettings.get_three_player_layout()
 	# 十阶段：监听手柄连接/断开，在该玩家的分屏区域显示/隐藏「玩家控制器已经断开」
@@ -94,6 +97,9 @@ func _on_joy_connection_changed(device: int, connected: bool) -> void:
 func _apply_layout() -> void:
 	if _layout_root == null:
 		return
+	# 布局重排后设施屏幕位置变化，先清掉所有悬停高亮（下一帧由各 PlayerRig 按新光标位置重新判定）
+	for i in range(players.size()):
+		clear_hover(i)
 	for cell in _player_cells:
 		var parent := (cell as Control).get_parent()
 		if parent != null:
@@ -399,6 +405,79 @@ func _try_click_ballista(index: int, point: Vector3) -> bool:
 		open_aim_panel(index)
 		return true
 	return false
+
+
+# ---------------------------------------------------------------- 悬停高亮（十一阶段补充）
+
+## 光标（键鼠鼠标 / 手柄圆形光标）世界地面点更新：判定该玩家自己的可交互设施（弩炮/林场/矿场），
+## 只保留最近的一个高亮（金色描边 + 地面光环 + 点击提示）；移开/超出半径则清除。
+func update_hover(index: int, point: Vector3) -> void:
+	if finished or menu_open or index < 0 or index >= players.size():
+		clear_hover(index)
+		return
+	var st: PlayerState = players[index]
+	if st == null or not st.alive or st.island == null:
+		clear_hover(index)
+		return
+	var best: FacilityHighlight = null
+	var best_d := INF
+	# 弩炮（已建造；升级重建后为新的 Highlight 子节点，按节点名实时取）
+	if st.ballista_level > 0 and not st.ballista_nodes.is_empty():
+		var bnode = st.ballista_nodes[st.ballista_nodes.size() - 1]
+		if is_instance_valid(bnode):
+			var d: float = _flat_dist((bnode as Node3D).global_position, point)
+			if d <= GameConst.HOVER_RADIUS_BALLISTA and d < best_d:
+				var hl := _facility_highlight(bnode)
+				if hl != null:
+					best = hl
+					best_d = d
+	# 林场 / 矿场
+	var camps: Array = [
+		[st.island.lumber_camp, GameConst.HOVER_RADIUS_LUMBER],
+		[st.island.mine_camp, GameConst.HOVER_RADIUS_MINE],
+	]
+	for spec in camps:
+		var camp = spec[0]
+		var radius: float = float(spec[1])
+		if camp == null or not is_instance_valid(camp):
+			continue
+		var dc: float = _flat_dist((camp as Node3D).global_position, point)
+		if dc <= radius and dc < best_d:
+			var hlc := _facility_highlight(camp)
+			if hlc != null:
+				best = hlc
+				best_d = dc
+	_set_hover(index, best)
+
+
+## 清除某玩家的悬停高亮（光标移开/开面板/遥控/菜单/阵亡/布局重排时调用）。
+func clear_hover(index: int) -> void:
+	_set_hover(index, null)
+
+
+func _set_hover(index: int, hl: FacilityHighlight) -> void:
+	var cur = _hover_highlights.get(index, null)
+	if cur == hl:
+		return
+	if cur != null and is_instance_valid(cur):
+		(cur as FacilityHighlight).set_active(false)
+	_hover_highlights[index] = hl
+	if hl != null and is_instance_valid(hl):
+		hl.set_active(true)
+
+
+func _facility_highlight(node: Node) -> FacilityHighlight:
+	if node == null or not is_instance_valid(node):
+		return null
+	return node.get_node_or_null("Highlight") as FacilityHighlight
+
+
+## 测试/调试：当前该玩家正在高亮的设施（无则 null）。
+func hover_facility(index: int) -> FacilityHighlight:
+	var hl = _hover_highlights.get(index, null)
+	if hl != null and is_instance_valid(hl):
+		return hl as FacilityHighlight
+	return null
 
 
 # ---------------------------------------------------------------- 菜单 / 结束
@@ -1699,6 +1778,7 @@ func _on_player_eliminated(st: PlayerState) -> void:
 	rigs[st.index].hud.show_defeated()
 	rigs[st.index].hud.hide_radar()
 	rigs[st.index].hud.enter_spectator_mode()
+	clear_hover(st.index)
 	var alive: Array = []
 	for p in players:
 		if p.alive:

@@ -101,6 +101,25 @@ const PANEL_NAV_HOLD_DELAY := 0.35
 const PANEL_NAV_HOLD_RAMP := 0.9
 const PANEL_NAV_HOLD_RATE_START := 8.0
 const PANEL_NAV_HOLD_RATE_MAX := 18.0
+## 十一阶段补充：光标悬停在可交互设施（弩炮/林场/矿场）上时的高亮描边 + 地面光环 + 点击提示
+## 判定半径按设施中心水平距离（弩炮与点击半径一致；林场/矿场按建筑占地略放宽）
+const HOVER_RADIUS_BALLISTA := BALLISTA_CLICK_RADIUS
+const HOVER_RADIUS_LUMBER := 4.4
+const HOVER_RADIUS_MINE := 4.6
+## 高亮描边由 HUD 按设施纸片网格投影的屏幕凸包绘制（深紫底 + 金纸主描边 + 亮金内芯三层，不覆盖建筑本体）
+const HOVER_OUTLINE_INK := Color(0.164706, 0.141176, 0.211765, 1.0)
+const HOVER_OUTLINE_COLOR := Color(1.0, 0.80, 0.28, 1.0)
+const HOVER_OUTLINE_BRIGHT := Color(1.0, 0.96, 0.66, 1.0)
+## 地面光环（金纸圆环）：半宽 0.14、半径略大于建筑占地；悬停时呼吸缩放/透明度
+const HOVER_RING_HALF_WIDTH := 0.14
+const HOVER_RING_COLOR := Color(1.0, 0.82, 0.38, 0.95)
+const HOVER_RING_RADIUS_BALLISTA := 3.8
+const HOVER_RING_RADIUS_LUMBER := 4.7
+const HOVER_RING_RADIUS_MINE := 4.15
+const HOVER_PROMPT_BALLISTA := "点击：瞄准发射"
+const HOVER_PROMPT_LUMBER := "点击：指派砍伐"
+const HOVER_PROMPT_MINE := "点击：指派挖矿"
+const HOVER_PROMPT_COLOR := Color(1.0, 0.94, 0.62, 1.0)
 
 ## 研究树（顺序即面板顺序）
 const RESEARCH_TECHS: Array = [

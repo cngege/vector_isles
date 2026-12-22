@@ -35,6 +35,8 @@ var _radar_drone: Drone = null
 var _low_hp: Control = null
 var _hit_flash: ColorRect = null
 var _defeat: Label = null
+## 十一阶段补充：可交互设施悬停描边（HUD 屏幕空间绘制）
+var _hover_outline: HoverOutline = null
 ## 十阶段：控制器断开提示（居中大字 + 持续小幅缩放动画）
 var _disconnect_overlay: Control = null
 var _disconnect_label: Label = null
@@ -235,6 +237,83 @@ class AimPreview:
 			draw_line(c2 + Vector2(-1, 6), c2 + Vector2(8, -7), Color(0.4, 1, 0.5), 2.0)
 
 
+## 十一阶段补充：可交互设施悬停描边（屏幕空间凸包轮廓）。
+## 数据来自 FacilityHighlight.outline_local_points(camera)（设施纸片网格投影后的凸包顶点，建筑局部坐标）；
+## 每帧把缓存顶点投影回屏幕并绘制三层描边（深紫剪边 + 金纸主描边 + 亮金内芯），只画轮廓、不覆盖建筑本体。
+class HoverOutline:
+	extends Control
+	var hud = null
+	var _target: FacilityHighlight = null
+	var _building: Node3D = null
+	var _camera: Camera3D = null
+	var _local_points := PackedVector3Array()
+	var _t := 0.0
+
+	func _ready() -> void:
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		visible = false
+		set_process(true)
+
+	func _process(delta: float) -> void:
+		if visible:
+			_t += delta
+			queue_redraw()
+
+	func clear() -> void:
+		_target = null
+		_building = null
+		_camera = null
+		_local_points = PackedVector3Array()
+		if visible:
+			visible = false
+
+	func show_target(hl: FacilityHighlight, camera: Camera3D, building: Node3D) -> void:
+		if hl == null or camera == null or building == null or not is_instance_valid(hl) or not is_instance_valid(building):
+			clear()
+			return
+		if _target != hl or _camera != camera or _building != building:
+			_target = hl
+			_camera = camera
+			_building = building
+			_t = 0.0
+		# 每帧调用（内部按相机朝向/视口尺寸缓存命中时 O(1) 返回；尺寸或朝向变化自动重算凸包）
+		_local_points = hl.outline_local_points(camera)
+		visible = _local_points.size() >= 3
+
+	## 当前描边凸包顶点数（测试/调试）
+	func hull_size() -> int:
+		return _local_points.size()
+
+	## 当前凸包投影到 HUD 屏幕坐标（顺时针/逆时针闭合多边形顶点；若有顶点在相机背后返回空）
+	func hull_screen_points() -> PackedVector2Array:
+		var pts := PackedVector2Array()
+		if _camera == null or _building == null or not is_instance_valid(_building):
+			return pts
+		for lp in _local_points:
+			var world: Vector3 = _building.global_transform * lp
+			if _camera.is_position_behind(world):
+				return PackedVector2Array()
+			pts.append(_camera.unproject_position(world))
+		return pts
+
+	func _draw() -> void:
+		if not visible or _target == null or _camera == null or _building == null or not is_instance_valid(_building):
+			return
+		var pts := hull_screen_points()
+		if pts.size() < 3:
+			return
+		pts.append(pts[0])
+		var pulse: float = 0.5 + 0.5 * sin(_t * 4.6)
+		var ink := GameConst.HOVER_OUTLINE_INK
+		var gold: Color = GameConst.HOVER_OUTLINE_COLOR.lerp(GameConst.HOVER_OUTLINE_BRIGHT, pulse * 0.85)
+		var core: Color = GameConst.HOVER_OUTLINE_BRIGHT
+		# 三层叠描：深紫剪边 → 金纸主描边 → 亮金内芯（贴合剪纸贴纸语言，呼吸脉动）
+		draw_polyline(pts, Color(ink.r, ink.g, ink.b, 0.9), 9.5 + 0.8 * pulse, true)
+		draw_polyline(pts, Color(gold.r, gold.g, gold.b, 0.97), 5.8 + 0.6 * pulse, true)
+		draw_polyline(pts, Color(core.r, core.g, core.b, 0.95), 2.0, true)
+
+
 func setup(p_state: PlayerState, p_index: int) -> void:
 	state = p_state
 	index = p_index
@@ -262,6 +341,8 @@ func _process(delta: float) -> void:
 		_refresh_panel()
 	if _disconnect_overlay != null and _disconnect_overlay.visible:
 		_tick_disconnect_pulse(delta)
+	if _hover_outline != null:
+		_update_hover_outline()
 	if _radar_panel and _radar_panel.visible:
 		_update_radar(delta)
 	if state.is_low_hp():
@@ -324,6 +405,12 @@ func _build() -> void:
 	_hit_flash.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_hit_flash.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_hit_flash)
+
+	# 十一阶段补充：悬停高亮描边层（位于 3D 画面之上、所有 HUD 文字/面板之下）
+	_hover_outline = HoverOutline.new()
+	_hover_outline.name = "HoverOutline"
+	_hover_outline.hud = self
+	add_child(_hover_outline)
 
 	_build_top()
 	_build_panel()
@@ -470,6 +557,25 @@ func _build_top() -> void:
 	_hint.offset_bottom = -64.0
 	_hint.text = _hint_text()
 	add_child(_hint)
+
+
+## 十一阶段补充：每帧同步悬停高亮描边——读取 GameManager 当前悬停的设施，用本玩家相机把它投影成屏幕轮廓；
+## 无悬停/观战/面板打开（rig 会清 hover）/阵亡时隐藏。
+func _update_hover_outline() -> void:
+	if _hover_outline == null:
+		return
+	if game == null or state == null or _spectator_mode or not game.has_method("hover_facility"):
+		_hover_outline.clear()
+		return
+	var hl: FacilityHighlight = game.hover_facility(index) as FacilityHighlight
+	if hl == null or not is_instance_valid(hl) or not hl.is_active():
+		_hover_outline.clear()
+		return
+	var cam: Camera3D = null
+	if index >= 0 and index < game.rigs.size() and game.rigs[index] != null:
+		cam = game.rigs[index].camera
+	var building := hl.get_parent() as Node3D
+	_hover_outline.show_target(hl, cam, building)
 
 
 func _build_panel() -> void:
