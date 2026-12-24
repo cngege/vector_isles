@@ -29,7 +29,7 @@ const ANCHORS := {
 	"鼠标左键·营地": Vector2(486.0, 340.0),
 	"R": Vector2(561.0, 102.0), "T": Vector2(611.0, 102.0), "Tab": Vector2(582.0, 175.0),
 	"Esc": Vector2(632.0, 175.0), "F": Vector2(682.0, 175.0),
-	"Enter": Vector2(686.0, 250.0), "Backspace": Vector2(686.0, 102.0),
+	"Enter": Vector2(640.0, 229.0), "Backspace": Vector2(686.0, 102.0),
 	"Shift": Vector2(586.0, 250.0),
 }
 
