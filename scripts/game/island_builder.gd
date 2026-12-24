@@ -65,6 +65,8 @@ static func build(index: int, center: Vector3, radius: float, rng: RandomNumberG
 
 	island.lumber_camp = Buildings.add_lumber_camp(island, forest_pos)
 	island.mine_camp = Buildings.add_mine_camp(island, mine_pos)
+	# 十二阶段：岛上固定设施视觉整体缩小 20%（只缩设施根节点；逻辑坐标/占位/导航/悬停半径不变）
+	_apply_facility_scale(island)
 
 	var tree_count: int = rng.randi_range(10, 15)
 	for i in range(tree_count):
@@ -94,6 +96,15 @@ static func build(index: int, center: Vector3, radius: float, rng: RandomNumberG
 		(terrain as MeshInstance3D).layers = layer_mask
 
 	return island
+
+
+## 十二阶段：岛上设施根节点统一视觉缩放 0.8（幂等赋值，不叠加）。
+## 初始固定设施（基地/研究所/林场/矿场）落岛后在这里统一确认；动态设施（弩炮/发电厂/无人机发射塔/苍穹塔）
+## 由 Buildings.add_* 及升级重建各自保持；只改 scale，不碰 position / 占位 / 悬停半径。
+static func _apply_facility_scale(island: Island) -> void:
+	for node in [island.base_node, island.lab_node, island.lumber_camp, island.mine_camp, island.drone_pad_node, island.sky_guard_node, island.power_plant_node]:
+		if node != null and is_instance_valid(node):
+			Buildings.apply_facility_scale(node)
 
 
 # ---------------------------------------------------------------- 地形（剪纸草盘）

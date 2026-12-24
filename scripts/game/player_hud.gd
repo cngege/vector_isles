@@ -41,6 +41,8 @@ var _hover_outline: HoverOutline = null
 var _disconnect_overlay: Control = null
 var _disconnect_label: Label = null
 var _disconnect_time := 0.0
+## 十二阶段：分屏右上角输入设备图标（手柄 / 键鼠，纯图标无文字）
+var _input_badge: InputTypeBadge = null
 
 var _flash_time := 0.0
 var _hit_time := 0.0
@@ -415,6 +417,9 @@ func _build() -> void:
 	_build_top()
 	_build_panel()
 	_build_radar()
+	# 十二阶段：输入设备图标放在 _build_top 之后、_defeat / 断连遮罩之前；
+	# z_index=5 盖住面板/雷达/低血量描边，但低于 _defeat 与断连遮罩（z_index=6）。
+	_build_input_badge()
 
 	_defeat = Label.new()
 	_defeat.text = "基地已被摧毁"
@@ -432,9 +437,20 @@ func _build() -> void:
 	_defeat.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	_defeat.grow_vertical = Control.GROW_DIRECTION_BOTH
 	_defeat.visible = false
+	_defeat.z_index = 6
 	add_child(_defeat)
 
 	_build_disconnect_overlay()
+	_update_input_badge()
+
+
+## 十二阶段：分屏右上角输入设备图标（手柄 / 键鼠，纯图标无文字，不拦截鼠标）。
+func _build_input_badge() -> void:
+	_input_badge = InputTypeBadge.new()
+	_input_badge.name = "InputTypeBadge"
+	_input_badge.z_index = 5
+	_input_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_input_badge)
 
 
 ## 十阶段：控制器断开提示层——半透明压暗 + 居中大字「玩家控制器已经断开」，位于 HUD 最上层。
@@ -444,6 +460,8 @@ func _build_disconnect_overlay() -> void:
 	_disconnect_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_disconnect_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_disconnect_overlay.visible = false
+	# 高于输入设备图标（5），断连遮罩必须盖住右上角图标。
+	_disconnect_overlay.z_index = 6
 	add_child(_disconnect_overlay)
 	var dim := ColorRect.new()
 	dim.name = "Dim"
@@ -1241,6 +1259,43 @@ func _refresh_top() -> void:
 		var hint_text := _hint_text()
 		if _hint.text != hint_text:
 			_hint.text = hint_text
+	_update_input_badge()
+
+
+## 十二阶段：按当前玩家状态刷新输入设备图标（kind / 玩家色 / 右上角位置）。
+## 位置：该玩家分屏视口右上角 (视口宽 - 64 - 12, 12)；紧凑/非紧凑视口保持 64×40，保证可辨。
+func _update_input_badge() -> void:
+	if _input_badge == null:
+		return
+	# _build() 结束时 HUD 可能尚未挂进分屏 SubViewport（首次布局前）；等入树后的首帧 _process 再定位。
+	if not is_inside_tree():
+		return
+	if state != null:
+		_input_badge.set_kind("gamepad" if String(state.kind) == "gamepad" else "keyboard")
+		_input_badge.accent = state.color
+	var vp: Vector2 = get_viewport_rect().size
+	_input_badge.position = Vector2(vp.x - _input_badge.size.x - 12.0, 12.0)
+	# 观战模式（淘汰后的底部小条）与常规 HUD 一起隐藏；断连遮罩走 z_index=6 盖住它。
+	_input_badge.visible = not _spectator_mode
+
+
+## 十二阶段：当前输入设备图标种类（"keyboard" / "gamepad"）。
+func input_badge_kind() -> String:
+	if _input_badge == null:
+		return "keyboard"
+	return _input_badge.kind
+
+
+## 十二阶段：输入设备图标在本分屏视口坐标系下的矩形（应为 64×40，右上角内缩 12px）。
+func input_badge_rect() -> Rect2:
+	if _input_badge == null:
+		return Rect2()
+	return _input_badge.get_global_rect()
+
+
+## 十二阶段：图标节点（测试/预览用）。
+func _input_badge_node() -> InputTypeBadge:
+	return _input_badge
 
 
 func _research_line() -> String:
@@ -1275,6 +1330,9 @@ func flash_hint(text: String) -> void:
 	_flash.text = text
 	_flash.modulate.a = 1.0
 	_flash_time = 2.6
+	# 十二阶段：联机主机把提示广播给全部客户端（远程玩家分屏也能看到自己的提示）
+	if game != null and game.has_method("_net_on_hint"):
+		game._net_on_hint(index, text)
 
 
 func flash_hit() -> void:
@@ -1300,6 +1358,8 @@ func enter_spectator_mode() -> void:
 	_hit_time = 0.0
 	close_panel()
 	hide_radar()
+	if _input_badge != null:
+		_input_badge.visible = false
 	show_defeated()
 
 

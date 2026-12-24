@@ -31,13 +31,29 @@ var _hover_highlights: Dictionary = {}
 var _used_island_names: Dictionary = {}
 ## 十一阶段：三人分屏方案（equal_area = 等面积三列 / equal_size = 等尺寸居中 + 背景填充），来自设置
 var three_player_layout := "equal_area"
+## 十二阶段：联机对局状态（主机权威：host 运行模拟；client 只发指令并应用主机快照）
+var net_client := false
+var net_online := false
+var _net: Node = null
+## 十二阶段：全局时间显示浮层（已游玩时间 + 系统时间，位置由设置决定）
+var _clock_overlay: Control = null
+## 十二阶段：联机快照复制器（GameReplicator：主机 capture / 客户端 apply）
+var _replicator: RefCounted = null
+var _net_applying_hint := false
+var _net_applying_fx := false
 
 
 func _ready() -> void:
 	if Session.players.is_empty():
 		Session.setup_debug(int(ProjectSettings.get_setting("vector_isles/debug_player_count", 2)))
 	var count: int = clampi(Session.players.size(), GameConst.MIN_PLAYERS, GameConst.MAX_PLAYERS)
-	rng.randomize()
+	# 十二阶段：联机时主机/客户端使用同一 match_seed，保证岛屿/资源/树/初始 NPC 生成完全一致
+	net_online = bool(Session.online) if "online" in Session else false
+	net_client = net_online and String(Session.role) == "client"
+	if net_online:
+		rng.seed = int(Session.match_seed)
+	else:
+		rng.randomize()
 	_used_island_names.clear()
 	_resource_gain_buffer.clear()
 	_hover_highlights.clear()
@@ -72,11 +88,66 @@ func _ready() -> void:
 			_spawn_npc(p.index, true)
 		p.npc_spawn_timer = GameConst.NPC_SPAWN_INTERVAL
 		rigs[p.index].hud.flash_hint("在研究所解锁模块，生产无人机，摧毁敌岛基地！")
+	_setup_clock_overlay()
+	_setup_audio()
+	_setup_net_game()
 
 
 func _exit_tree() -> void:
 	if Input.joy_connection_changed.is_connected(_on_joy_connection_changed):
 		Input.joy_connection_changed.disconnect(_on_joy_connection_changed)
+	var n := _get_net()
+	if n != null and n.has_method("on_game_exit"):
+		n.on_game_exit(self)
+
+
+## 十二阶段：全局时间显示浮层（已游玩时间 + 系统时间；位置由设置 ui/time_display 决定）。
+func _setup_clock_overlay() -> void:
+	if not ResourceLoader.exists("res://scripts/game/game_clock_overlay.gd"):
+		return
+	var script = load("res://scripts/game/game_clock_overlay.gd")
+	if script == null:
+		return
+	_clock_overlay = script.new()
+	if _clock_overlay == null:
+		return
+	_clock_overlay.name = "ClockOverlay"
+	add_child(_clock_overlay)
+	_clock_overlay.set("game", self)
+
+
+## 十二阶段：正式对局背景音乐（轻量；主菜单音乐由 main_menu 播放）。
+func _setup_audio() -> void:
+	if not ResourceLoader.exists("res://scripts/core/game_audio.gd"):
+		return
+	var script = load("res://scripts/core/game_audio.gd")
+	if script == null:
+		return
+	var bgm = script.new()
+	if bgm == null:
+		return
+	bgm.name = "GameAudio"
+	add_child(bgm)
+	if bgm.has_method("play_bgm"):
+		bgm.play_bgm("game")
+
+
+## 十二阶段：把本对局节点注册给 Net（主机定时快照 / 客户端应用快照 / 重连恢复）。
+func _setup_net_game() -> void:
+	var n := _get_net()
+	if n == null:
+		return
+	if not net_online:
+		return
+	if n.has_method("attach_game"):
+		n.attach_game(self)
+	if net_client:
+		if not n.connection_lost.is_connected(_on_net_connection_lost):
+			n.connection_lost.connect(_on_net_connection_lost)
+		if not n.reconnecting.is_connected(_on_net_reconnecting):
+			n.reconnecting.connect(_on_net_reconnecting)
+		if not n.reconnected.is_connected(_on_net_reconnected):
+			n.reconnected.connect(_on_net_reconnected)
 
 
 ## 十阶段：手柄连接状态变化。某玩家使用的手柄断开时，只在该玩家的分屏区域显示断连提示；重连后隐藏。
@@ -301,9 +372,19 @@ func _create_player(index: int, center: Vector3, radius: float, cell: Control) -
 
 	var rig := PlayerRig.new()
 	rig.game = self
+	rig.is_local_control = _slot_is_local(index)
 	add_child(rig)
 	rig.setup(state, cam, hud, svc, center, radius, self)
 	rigs.append(rig)
+
+
+## 十二阶段：该玩家席位是否由本机操控（离线全本地；联机主机=本地席位；客户端=自己分配的席位）。
+func _slot_is_local(index: int) -> bool:
+	if not net_online:
+		return true
+	if not Session.local_slots.is_empty():
+		return Session.local_slots.has(index)
+	return true
 
 
 # ---------------------------------------------------------------- 输入（键鼠事件；手柄轮询在 PlayerRig）
@@ -360,6 +441,9 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _keyboard_index() -> int:
 	for i in range(players.size()):
+		# 十二阶段：联机时只让本机受控玩家响应键鼠（远程玩家的分屏不接收本地输入）
+		if i < rigs.size() and rigs[i] != null and not rigs[i].is_local_control:
+			continue
 		if String(players[i].kind) == "keyboard":
 			return i
 	return -1
@@ -374,12 +458,18 @@ func _mouse_click_gather(index: int, rig: PlayerRig) -> void:
 	var point: Vector3 = rig.ground_at(local)
 	if not is_finite(point.x):
 		return
-	# 十一阶段：点击弩炮设施 → 打开瞄准面板；否则按 1 名 NPC 的规则指派采集
+	# 十二阶段：先按当前光标位置更新选中设施；弩炮由 PlayerRig 的短按/长按状态机处理（短按开面板 / 长按快发）
+	update_hover(index, point)
+	if hover_kind(index) == "ballista":
+		return
 	click_world(index, point)
 
 
-## 十一阶段：世界点击统一入口（鼠标左键 / 手柄圆形光标 A）。
-## 命中己方弩炮设施（水平距离 ≤ BALLISTA_CLICK_RADIUS）时打开弩炮瞄准面板；否则指派采集。
+## 十二阶段：世界点击统一入口（鼠标左键 / 手柄圆形光标 A）。
+## 只有光标选中（悬停高亮）己方设施才生效：
+##   - 弩炮：打开瞄准面板（短按）——长按快速发射由 PlayerRig 状态机在按住满时调用 quick_fire_ballista；
+##   - 林场：指派 1 名 NPC 砍树；矿场：指派 1 名 NPC 挖矿（最近的铁/铜矿）；
+##   - 空白处/未选中：不指派，仅提示。
 func click_world(index: int, point: Vector3) -> void:
 	if finished or menu_open:
 		return
@@ -388,9 +478,57 @@ func click_world(index: int, point: Vector3) -> void:
 	var st: PlayerState = players[index]
 	if st == null or not st.alive or st.island == null:
 		return
-	if _try_click_ballista(index, point):
+	update_hover(index, point)
+	_activate_selected_facility(index)
+
+
+## 根据当前悬停选中设施执行对应操作（click_world / 手柄 A 短按 共用）。
+func _activate_selected_facility(index: int) -> void:
+	var hk := hover_kind(index)
+	if hk == "":
+		_hint_gather_guide(index)
 		return
-	order_gather(index, point)
+	if hk == "ballista":
+		open_aim_panel(index)
+		return
+	if net_client:
+		if _delegate_cmd(index, "gather_camp", [index, hk]):
+			return
+	_order_gather_camp(index, hk)
+
+
+## 十二阶段：林场/矿场选中后指派 1 名 NPC（砍树 / 挖矿）。
+func _order_gather_camp(index: int, kind: String) -> void:
+	if kind == "lumber":
+		order_gather_nearest(index, GameConst.RES_WOOD)
+	elif kind == "mine":
+		order_gather_mine(index)
+
+
+func _hint_gather_guide(index: int) -> void:
+	if index < 0 or index >= rigs.size() or rigs[index] == null:
+		return
+	rigs[index].hud.flash_hint("将光标移到己方林场/矿场后点击指派；弩炮：单击瞄准、长按快速发射")
+
+
+## 十二阶段：当前光标选中（高亮）的己方设施类型："" / "ballista" / "lumber" / "mine"。
+func hover_kind(index: int) -> String:
+	var hl := hover_facility(index)
+	if hl == null or not is_instance_valid(hl):
+		return ""
+	var parent: Node = hl.get_parent()
+	if parent == null or index < 0 or index >= players.size():
+		return ""
+	var st: PlayerState = players[index]
+	if st == null or st.island == null:
+		return ""
+	if st.ballista_nodes.size() > 0 and st.ballista_nodes[st.ballista_nodes.size() - 1] == parent:
+		return "ballista"
+	if parent == st.island.lumber_camp:
+		return "lumber"
+	if parent == st.island.mine_camp:
+		return "mine"
+	return ""
 
 
 func _try_click_ballista(index: int, point: Vector3) -> bool:
@@ -513,6 +651,10 @@ func _return_to_menu() -> void:
 		return
 	_changing_scene = true
 	get_tree().paused = false
+	# 十二阶段：联机关闭连接（主机通知客户端一起回主菜单；客户端停止自动重连）
+	var n := _get_net()
+	if net_online and n != null and n.has_method("close_room"):
+		n.close_room(true)
 	Session.reset()
 	# 延迟一帧切场景，避免在手柄事件分发/信号回调中途释放当前场景导致崩溃
 	call_deferred("_change_scene", "res://scenes/main_menu.tscn")
@@ -526,6 +668,9 @@ func _change_scene(path: String) -> void:
 
 func _process(delta: float) -> void:
 	if finished or menu_open:
+		return
+	# 十二阶段：联机客户端不跑模拟（由主机快照驱动：elapsed_time/状态/单位位置等）
+	if net_client:
 		return
 	elapsed_time += delta
 	_tick_npc_spawns()
@@ -723,8 +868,53 @@ func order_gather(index: int, point: Vector3) -> void:
 			rigs[index].hud.flash_hint("已从挖矿调拨 1 名 NPC 去砍树（%s）" % GameConst.resource_name(best.res_type))
 
 
+## 十二阶段：选中矿场 → 指派 1 名 NPC 挖矿（在最近的铁/铜矿脉中选离矿场最近的一处）。
+func order_gather_mine(index: int) -> void:
+	if _delegate_cmd(index, "gather_mine", [index]):
+		return
+	if finished or menu_open:
+		return
+	var st: PlayerState = players[index] if index >= 0 and index < players.size() else null
+	if st == null or not st.alive or st.island == null:
+		return
+	var anchor: Vector3 = st.island.mine_camp.global_position if st.island.mine_camp != null else st.island.base_node.global_position
+	var best: ResourceNode = null
+	var best_d := 100000.0
+	for node in st.island.resource_nodes:
+		if not is_instance_valid(node) or not node.is_harvestable() or node.res_type == GameConst.RES_WOOD:
+			continue
+		var d: float = anchor.distance_to(node.global_position)
+		if d < best_d:
+			best_d = d
+			best = node
+	if best != null:
+		order_gather(index, best.global_position)
+	else:
+		rigs[index].hud.flash_hint("没有可采集的矿石")
+
+
+## 十二阶段：键盘 1/2/3 仅在光标选中对应营地时生效：
+## 1 砍树（需选中林场）；2 挖铁 / 3 挖铜（需选中矿场）。返回是否生效。
+func gather_shortcut(index: int, res_type: int) -> bool:
+	if finished or menu_open:
+		return false
+	if index < 0 or index >= players.size() or players[index] == null or not players[index].alive:
+		return false
+	var hk := hover_kind(index)
+	var ok: bool = (res_type == GameConst.RES_WOOD and hk == "lumber") or (res_type != GameConst.RES_WOOD and hk == "mine")
+	if not ok:
+		rigs[index].hud.flash_hint("先将光标移到己方%s上再按对应键" % ("林场" if res_type == GameConst.RES_WOOD else "矿场"))
+		return false
+	order_gather_nearest(index, res_type)
+	return true
+
+
 func order_gather_nearest(index: int, res_type: int) -> void:
-	var st: PlayerState = players[index]
+	if _delegate_cmd(index, "gather_type", [index, res_type]):
+		return
+	if finished or menu_open:
+		return
+	var st: PlayerState = players[index] if index >= 0 and index < players.size() else null
 	if st == null or st.island == null:
 		return
 	var best: ResourceNode = null
@@ -743,6 +933,8 @@ func order_gather_nearest(index: int, res_type: int) -> void:
 
 
 func build_ballista(index: int) -> void:
+	if _delegate_cmd(index, "build_ballista", [index]):
+		return
 	if finished:
 		return
 	var st: PlayerState = players[index]
@@ -778,6 +970,14 @@ func build_ballista(index: int) -> void:
 func open_aim_panel(index: int) -> void:
 	if finished:
 		return
+	if index < 0 or index >= players.size() or players[index] == null:
+		return
+	# 十二阶段：联机客户端打开瞄准面板 = 本地 HUD 打开瞄准面板 + 请求主机初始化/校验瞄准
+	if net_client:
+		if players[index].alive and players[index].ballista_level > 0:
+			rigs[index].hud.open_panel(PlayerHUD.PANEL_AIM)
+		if _delegate_cmd(index, "open_aim_panel", [index]):
+			return
 	var st: PlayerState = players[index]
 	if not st.alive:
 		return
@@ -788,20 +988,50 @@ func open_aim_panel(index: int) -> void:
 		rigs[index].hud.flash_hint("没有可攻击的目标")
 		return
 	if not st.aim_initialized:
-		# 首次打开：自动对准最近的敌人（仅此一次）；之后重开面板不再改写角度，避免刷新作弊
-		var nearest := _nearest_enemy_index(st)
-		if nearest >= 0:
-			var target: PlayerState = players[nearest]
-			var origin := _ballista_origin(st)
-			var to_target: Vector3 = target.island.base_node.global_position - origin
-			var dist := Vector2(to_target.x, to_target.z).length()
-			st.aim_bearing = fposmod(rad_to_deg(atan2(to_target.x, to_target.z)), 360.0)
-			st.aim_elevation = clampf(GameConst.ballista_elevation_for(dist), GameConst.BALLISTA_ELEVATION_MIN, GameConst.BALLISTA_ELEVATION_MAX)
-		st.aim_initialized = true
-		st.aim_reset = false
+		_init_aim_default(st)
 	st.emit_changed()
 	rigs[index].hud.open_panel(PlayerHUD.PANEL_AIM)
 	_hint(index, "方向键调整方位/仰角（长按可快速调整）后按回车 发射", "十字键调整方位/仰角（长按可快速调整）后按 A 发射")
+
+
+## 十二阶段：首次瞄准自动对准最近敌人（仅一次；之后保留玩家当前角度，避免重开面板刷新作弊）。
+func _init_aim_default(st: PlayerState) -> void:
+	var nearest := _nearest_enemy_index(st)
+	if nearest >= 0:
+		var target: PlayerState = players[nearest]
+		var origin := _ballista_origin(st)
+		var to_target: Vector3 = target.island.base_node.global_position - origin
+		var dist := Vector2(to_target.x, to_target.z).length()
+		st.aim_bearing = fposmod(rad_to_deg(atan2(to_target.x, to_target.z)), 360.0)
+		st.aim_elevation = clampf(GameConst.ballista_elevation_for(dist), GameConst.BALLISTA_ELEVATION_MIN, GameConst.BALLISTA_ELEVATION_MAX)
+	st.aim_initialized = true
+	st.aim_reset = false
+
+
+## 十二阶段：长按选中弩炮快速发射（不打开瞄准面板）。
+## 未初始化瞄准时先自动对准最近敌人；随后走正常 fire_ballista_aimed（检查装填/资源/目标、随机偏移、进入装填）。
+func quick_fire_ballista(index: int) -> void:
+	if _delegate_cmd(index, "quick_fire_ballista", [index]):
+		return
+	if finished or menu_open:
+		return
+	if index < 0 or index >= players.size() or players[index] == null:
+		return
+	var st: PlayerState = players[index]
+	if not st.alive:
+		return
+	if st.ballista_level <= 0:
+		rigs[index].hud.flash_hint("需要弩炮：在作战面板（RB）建造")
+		return
+	if st.cooldown > 0.0:
+		rigs[index].hud.flash_hint("弩炮装填中：%.1f 秒（每箭需重新瞄准）" % st.cooldown)
+		return
+	if _alive_enemy_indices(st).is_empty():
+		rigs[index].hud.flash_hint("没有可攻击的目标")
+		return
+	if not st.aim_initialized:
+		_init_aim_default(st)
+	fire_ballista_aimed(index)
 
 
 ## 九阶段：弩炮多目标解算——每个存活敌人给出一组瞄准单位数据（距离/方位/偏差/命中）。
@@ -823,6 +1053,8 @@ func ballista_solutions(index: int) -> Array:
 
 ## 调整瞄准角度（dh：水平步进；de：仰角步进；单位=步进数）
 func adjust_aim(index: int, dh: float, de: float) -> void:
+	if _delegate_cmd(index, "adjust_aim", [index, dh, de]):
+		return
 	var st: PlayerState = players[index]
 	if st == null or not st.alive or st.ballista_level <= 0:
 		return
@@ -983,6 +1215,18 @@ func start_research(index: int, tech_id: String) -> String:
 func on_panel_confirm(index: int) -> void:
 	var hud: PlayerHUD = rigs[index].hud
 	var mode := hud.current_panel()
+	# 十二阶段：联机客户端把面板确认翻译成具体指令发给主机（主机的 HUD 没有远程玩家的选中项）
+	if net_client:
+		match mode:
+			PlayerHUD.PANEL_RESEARCH:
+				_delegate_cmd(index, "start_research", [index, hud.selected_tech_id()])
+			PlayerHUD.PANEL_OPS:
+				_delegate_cmd(index, "ops_confirm", [index, hud.selected_row()])
+			PlayerHUD.PANEL_AIM:
+				_delegate_cmd(index, "fire_ballista_aimed", [index])
+			PlayerHUD.PANEL_PROGRAM:
+				_delegate_cmd(index, "program_confirm", [index, hud.selected_row()])
+		return
 	if mode == PlayerHUD.PANEL_RESEARCH:
 		start_research(index, hud.selected_tech_id())
 	elif mode == PlayerHUD.PANEL_OPS:
@@ -1098,6 +1342,8 @@ func _program_confirm(index: int, row: int) -> void:
 
 ## 积木面板左右键：把当前选中块上移（dir=-1）/下移（dir=+1）。成功返回 true。
 func program_move_selected(index: int, dir: int) -> bool:
+	if _delegate_cmd(index, "program_move", [index, dir]):
+		return true
 	if finished:
 		return false
 	if index < 0 or index >= players.size() or index >= rigs.size():
@@ -1485,9 +1731,44 @@ func get_remote_drone(index: int) -> Drone:
 	return null
 
 
+## 十二阶段：远控无人机转向/加速。主机本地直接驱动；客户端发给主机（主机统一推进无人机）。
+func steer_remote_drone(index: int, steer_vec: Vector2, boost: bool) -> void:
+	if net_client:
+		if _net != null and _net.has_method("send_drone_input"):
+			_net.send_drone_input(steer_vec, boost)
+		return
+	var drone := get_remote_drone(index)
+	if drone == null:
+		return
+	drone.steer(steer_vec)
+	drone.set_boost(boost)
+
+
+## 十二阶段：联机客户端指令转发（主机端 RPC 执行）。返回 true 表示已发送（调用方应立即 return）。
+## args 约定：调用方统一在首位带本玩家 index（[index, ...参数]）；发送时剥掉首位，主机已由 peer→slot 确定席位。
+func _delegate_cmd(index: int, cmd: String, args: Array = []) -> bool:
+	if not net_client:
+		return false
+	if _net == null and has_node("/root/Net"):
+		_net = get_node("/root/Net")
+	if _net != null and _net.has_method("send_command"):
+		var payload: Array = args.slice(1) if not args.is_empty() else []
+		_net.send_command(cmd, payload)
+		return true
+	return false
+
+
+func _get_net() -> Node:
+	if _net == null and has_node("/root/Net"):
+		_net = get_node("/root/Net")
+	return _net
+
+
 ## 九阶段：远控无人机手动投掷航弹——每次按键投 1 枚；附近有敌方设施则结算，否则落空爆炸。
 ## 投完最后一枚后无人机结束任务；还有剩余航弹时继续飞行（可再次投掷）。
 func detonate_remote_drone(index: int) -> void:
+	if _delegate_cmd(index, "detonate_remote", [index]):
+		return
 	if finished:
 		return
 	var st: PlayerState = players[index]
@@ -1662,6 +1943,11 @@ func _flat_dist(a: Vector3, b: Vector3) -> float:
 
 func spawn_explosion(pos: Vector3, color: Color) -> void:
 	Explosion.burst(self, pos, color, Visibility.PUBLIC_LAYER, 1.0)
+	# 十二阶段：联机主机广播爆炸特效给客户端
+	if net_online and not net_client and not _net_applying_fx:
+		var n := _get_net()
+		if n != null and n.has_method("broadcast_fx"):
+			n.broadcast_fx("explosion", {"pos": pos, "color": color})
 
 
 ## 按玩家输入设备发送提示（键鼠玩家只看到键鼠提示，手柄玩家只看到手柄提示）。
@@ -1738,6 +2024,9 @@ func spawn_resource_gain(index: int, gains: Dictionary) -> void:
 
 
 func _flush_resource_gain(key: String, token: int) -> void:
+	# 十二阶段：对局节点已离树（测试清理/返回主菜单）时不再生成飘字（SceneTree 定时器可能晚于节点移除触发）
+	if not is_inside_tree():
+		return
 	var buf: Dictionary = _resource_gain_buffer.get(key, {})
 	if buf.is_empty() or int(buf.get("token", -1)) != token:
 		return
@@ -1907,13 +2196,19 @@ func _show_settlement(winner: PlayerState) -> void:
 	restart_btn.add_theme_font_size_override("font_size", 24)
 	restart_btn.pressed.connect(_restart_match)
 	buttons.add_child(restart_btn)
+	if net_online and net_client:
+		restart_btn.text = "等待主机重开…"
+		restart_btn.disabled = true
 	var menu_btn := Button.new()
 	menu_btn.text = "返回主菜单"
 	menu_btn.custom_minimum_size = Vector2(240, 58)
 	menu_btn.add_theme_font_size_override("font_size", 24)
 	menu_btn.pressed.connect(_return_to_menu)
 	buttons.add_child(menu_btn)
-	restart_btn.grab_focus()
+	if restart_btn.disabled:
+		menu_btn.grab_focus()
+	else:
+		restart_btn.grab_focus()
 
 	var hint := Label.new()
 	hint.text = "回车 / 手柄 A：激活当前按钮（默认「再来一局」）    ·    Esc / 手柄 B：返回主菜单"
@@ -1933,6 +2228,151 @@ func _show_settlement(winner: PlayerState) -> void:
 func _restart_match() -> void:
 	if _changing_scene:
 		return
+	if net_online:
+		var n := _get_net()
+		if net_client:
+			# 客户端不自行重开：等主机结算后按「再来一局」广播重开；或返回主菜单
+			_return_to_menu()
+			return
+		if n != null and n.has_method("host_restart_match"):
+			_changing_scene = true
+			get_tree().paused = false
+			n.host_restart_match()
+			return
 	_changing_scene = true
 	get_tree().paused = false
 	call_deferred("_change_scene", "res://scenes/game.tscn")
+
+
+# ================================================================ 十二阶段：联机快照 / 指令 / 提示 / 特效
+
+func _ensure_replicator() -> RefCounted:
+	if _replicator != null:
+		return _replicator
+	if ResourceLoader.exists("res://scripts/net/game_replicator.gd"):
+		var script = load("res://scripts/net/game_replicator.gd")
+		if script != null:
+			_replicator = script.new()
+	return _replicator
+
+
+## 主机：抓取整局快照（由 Net 每 0.1s 广播）。
+func net_capture_snapshot() -> Dictionary:
+	var rep = _ensure_replicator()
+	if rep == null or not rep.has_method("capture"):
+		return {}
+	return rep.capture(self)
+
+
+## 客户端：应用主机快照（状态、NPC/弩炮/无人机、淘汰与结算）。
+func net_apply_snapshot(snap: Dictionary) -> void:
+	var rep = _ensure_replicator()
+	if rep == null or not rep.has_method("apply"):
+		return
+	rep.apply(self, snap)
+
+
+## 主机：执行来自客户端（其自己席位）的指令（白名单）。
+func net_execute_command(slot: int, cmd: String, args: Array) -> void:
+	if net_client or slot < 0 or slot >= players.size() or players[slot] == null:
+		return
+	if finished:
+		return
+	match cmd:
+		"build_ballista":
+			build_ballista(slot)
+		"open_aim_panel":
+			open_aim_panel(slot)
+		"adjust_aim":
+			if args.size() >= 2:
+				adjust_aim(slot, float(args[0]), float(args[1]))
+		"fire_ballista_aimed":
+			fire_ballista_aimed(slot)
+		"quick_fire_ballista":
+			quick_fire_ballista(slot)
+		"gather_camp":
+			if args.size() >= 1:
+				_order_gather_camp(slot, String(args[0]))
+		"gather_type":
+			if args.size() >= 1:
+				order_gather_nearest(slot, int(args[0]))
+		"gather_mine":
+			order_gather_mine(slot)
+		"start_research":
+			if args.size() >= 1:
+				start_research(slot, String(args[0]))
+		"ops_confirm":
+			if args.size() >= 1:
+				_ops_confirm(slot, int(args[0]))
+		"program_confirm":
+			if args.size() >= 1:
+				_program_confirm(slot, int(args[0]))
+		"program_move":
+			if args.size() >= 1:
+				program_move_selected(slot, int(args[0]))
+		"detonate_remote":
+			detonate_remote_drone(slot)
+
+
+## 主机：应用远程客户端发来的远控无人机转向/加速。
+func net_execute_drone_input(slot: int, vec: Vector2, boost: bool) -> void:
+	if net_client:
+		return
+	var d := get_remote_drone(slot)
+	if d == null:
+		return
+	d.steer(vec)
+	d.set_boost(boost)
+
+
+## 客户端：显示主机广播的 HUD 提示（不再次广播，避免回环）。
+func net_apply_hint(index: int, text: String) -> void:
+	if index < 0 or index >= rigs.size() or rigs[index] == null:
+		return
+	_net_applying_hint = true
+	rigs[index].hud.flash_hint(text)
+	_net_applying_hint = false
+
+
+## 主机 HUD 提示统一出口：本机产生的提示广播给全部客户端（远程玩家分屏也能看到自己的提示）。
+func _net_on_hint(index: int, text: String) -> void:
+	if not net_online or net_client or _net_applying_hint:
+		return
+	var n := _get_net()
+	if n != null and n.has_method("broadcast_hint"):
+		n.broadcast_hint(index, text)
+
+
+## 客户端：瞬时特效（爆炸）。
+func net_apply_fx(kind: String, data: Dictionary) -> void:
+	if kind == "explosion":
+		_net_applying_fx = true
+		spawn_explosion(data.get("pos", Vector3.ZERO), data.get("color", Color(1, 0.7, 0.3)))
+		_net_applying_fx = false
+
+
+## 客户端：重连回同一局后调用（清掉重连提示）。
+func net_on_reconnected() -> void:
+	_net_applying_hint = true
+	for i in range(players.size()):
+		if i < rigs.size() and rigs[i] != null and rigs[i].is_local_control:
+			rigs[i].hud.flash_hint("已重新连接主机（ID %d），继续对局" % Session.client_id)
+	_net_applying_hint = false
+
+
+func _on_net_connection_lost(reason: String) -> void:
+	for i in range(players.size()):
+		if i < rigs.size() and rigs[i] != null and rigs[i].is_local_control:
+			rigs[i].hud.flash_hint("联机中断：%s — 正在用 ID %d 自动重连…" % [reason, Session.client_id])
+
+
+func _on_net_reconnecting(attempt: int) -> void:
+	if attempt <= 0:
+		return
+	for i in range(players.size()):
+		if i < rigs.size() and rigs[i] != null and rigs[i].is_local_control:
+			rigs[i].hud.flash_hint("断线重连中（第 %d 次）· ID %d…" % [attempt, Session.client_id])
+
+
+func _on_net_reconnected() -> void:
+	net_on_reconnected()

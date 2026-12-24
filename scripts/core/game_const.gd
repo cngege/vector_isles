@@ -96,6 +96,10 @@ const BALLISTA_AIM_OFFSET_MAX := 22.0
 const BALLISTA_AIM_OFFSET_REROLL_MIN_DELTA := 4.0
 ## 十一阶段：鼠标/手柄光标点击弩炮设施打开瞄准面板的判定半径（水平面距离）
 const BALLISTA_CLICK_RADIUS := 4.8
+## 十二阶段：未打开瞄准面板、光标选中己方弩炮时——短按松开打开瞄准面板；按住 ≥0.55 秒快速发射（光标旁圆形进度满即发射）
+const BALLISTA_HOLD_FIRE_TIME := 0.55
+## 十二阶段：长按圆形进度环的半径（像素，HUD 屏幕空间）
+const HOLD_RING_RADIUS := 16.0
 ## 十一阶段：研究/作战/积木面板长按上下键连续切换（按下立即 1 行 → 延迟 0.35 秒后 8→18 行/秒加速）
 const PANEL_NAV_HOLD_DELAY := 0.35
 const PANEL_NAV_HOLD_RAMP := 0.9
@@ -424,4 +428,11 @@ static func ballista_aim_solution(aim_bearing: float, aim_elevation: float, aim_
 static func drone_production_time_for_power(level: int) -> float:
 	var idx: int = clampi(level - 1, 0, DRONE_PRODUCTION_TIME_BY_POWER.size() - 1)
 	return float(DRONE_PRODUCTION_TIME_BY_POWER[idx])
+
+
+## 十二阶段：岛屿上所有设施（基地/研究所/林场/矿场/弩炮/无人机发射塔/发电厂/苍穹塔）的视觉整体缩放。
+## 只作用于设施根节点 scale（子网格/标签/纸片投影/悬停高亮随之缩放）；逻辑坐标、占位、点击/悬停半径不变。
+const FACILITY_VISUAL_SCALE := 0.8
+## 十二阶段：NPC（Worker）视觉整体缩放（只作用于 Worker 根节点，逻辑坐标/槽位/寻路半径不变）。
+const NPC_VISUAL_SCALE := 0.8
 

@@ -32,6 +32,16 @@ var _panel_nav_acc := 0.0
 var _panel_nav_dir := 0
 ## 五阶段：手柄受击震动次数（用于测试/统计；键鼠玩家不增加）
 var vibration_count := 0
+## 十二阶段：联机时本机是否操控该玩家（远程玩家分屏只读：不读输入、不显示手柄光标、不响应键鼠）
+var is_local_control := true
+## 十二阶段：弩炮长按快速发射状态（未开瞄准面板、光标选中己方弩炮时：短按开面板 / 按住满进度快发）
+var _hold_active := false
+var _hold_fired := false
+var _hold_time := 0.0
+var _hold_point := Vector3.ZERO
+var _hold_screen := Vector2.ZERO
+var _hold_prev_down := false
+var _hold_ring: HoldProgressRing = null
 
 
 func setup(p_state: PlayerState, p_camera: Camera3D, p_hud: PlayerHUD, p_container: SubViewportContainer, center: Vector3, p_island_radius: float, p_game: Node) -> void:
@@ -46,8 +56,18 @@ func setup(p_state: PlayerState, p_camera: Camera3D, p_hud: PlayerHUD, p_contain
 	focus_limit = island_radius * 0.62
 	cursor_pos = Vector3(center.x, 0.25, center.z + 6.0)
 	input = PlayerInputSource.new()
-	input.setup(state.kind, state.joy_device)
+	# 远程玩家（联机只读分屏）：输入源置为无硬件的中性键盘，避免读取本机设备；本地受控玩家照旧
+	if is_local_control:
+		input.setup(state.kind, state.joy_device)
+	else:
+		input.setup("keyboard", -1)
 	_build_cursor()
+	# 十二阶段：长按快速发射的圆形进度环（HUD 屏幕空间、跟随光标）
+	if hud != null and ResourceLoader.exists("res://scripts/game/hold_progress_ring.gd"):
+		_hold_ring = HoldProgressRing.new()
+		_hold_ring.name = "HoldProgressRing"
+		hud.add_child(_hold_ring)
+		_hold_ring.z_index = 50
 	_update_camera()
 
 
@@ -74,25 +94,37 @@ func _process(delta: float) -> void:
 		_shake_time = maxf(0.0, _shake_time - delta)
 	if state == null or game == null:
 		return
+	# 十二阶段：联机只读分屏（远程玩家）——不读输入、不移动其相机、不显示手柄光标/高亮/进度环
+	if not is_local_control:
+		_set_cursor_visible(false)
+		_cancel_hold()
+		_clear_hover()
+		_update_camera()
+		return
 	if game.finished:
 		_set_cursor_visible(false)
+		_cancel_hold()
 		_clear_hover()
 		return
 	if not state.alive:
 		_set_cursor_visible(false)
+		_cancel_hold()
 		_clear_hover()
 		return
 	if game.menu_open:
 		_set_cursor_visible(false)
+		_cancel_hold()
 		_clear_hover()
 		return
 	if hud.is_panel_open():
 		_panel_input(delta)
 		_set_cursor_visible(false)
+		_cancel_hold()
 		_clear_hover()
 		return
 	var drone: Drone = game.get_remote_drone(state.index)
 	if drone != null:
+		_cancel_hold()
 		_clear_hover()
 		if input.just("menu"):
 			game.toggle_menu()
@@ -100,8 +132,8 @@ func _process(delta: float) -> void:
 		if input.just("fire"):
 			game.detonate_remote_drone(state.index)
 			return
-		drone.steer(input.steer_vector())
-		drone.set_boost(input.boost_held())
+		# 十二阶段：转向/加速统一走 game.steer_remote_drone（主机直接驱动，客户端转发给主机）
+		game.steer_remote_drone(state.index, input.steer_vector(), input.boost_held())
 		_set_cursor_visible(false)
 		return
 	_pan(delta)
@@ -109,6 +141,7 @@ func _process(delta: float) -> void:
 	_cursor(delta)
 	_actions()
 	_update_hover()
+	_interaction(delta)
 	_update_camera()
 
 
@@ -248,14 +281,119 @@ func _actions() -> void:
 		_reset_panel_nav_hold()
 	if input.just("menu"):
 		game.toggle_menu()
-	if input.just("gather"):
-		game.click_world(state.index, cursor_pos)
+	# 十二阶段：世界点击/手柄 A 由 _interaction 统一处理（选中弩炮短按开面板/长按快发；选中林场/矿场指派；空白不指派）
+	# 1/2/3 也仅在光标选中对应营地时生效（林场+1 砍树；矿场+2 挖铁 / +3 挖铜）
 	if input.just("gather_wood"):
-		game.order_gather_nearest(state.index, GameConst.RES_WOOD)
+		game.gather_shortcut(state.index, GameConst.RES_WOOD)
 	if input.just("gather_iron"):
-		game.order_gather_nearest(state.index, GameConst.RES_IRON)
+		game.gather_shortcut(state.index, GameConst.RES_IRON)
 	if input.just("gather_copper"):
-		game.order_gather_nearest(state.index, GameConst.RES_COPPER)
+		game.gather_shortcut(state.index, GameConst.RES_COPPER)
+
+
+## 十二阶段：选中设施交互状态机。
+## - 选中弩炮（未开瞄准面板）：按下开始长按计时并显示圆形进度；按住 ≥ BALLISTA_HOLD_FIRE_TIME 快速发射；
+##   未满松开 = 单击 → 打开瞄准面板（瞄准面板内的按下即发射仍走 _panel_input → on_panel_confirm，不受影响）。
+## - 选中林场/矿场：手柄 A 按下立即指派 1 名 NPC（键鼠点击在 GameManager._mouse_click_gather 处理）。
+## - 空白处：不指派（手柄 A 仅提示；键鼠在 click_world 提示）。
+func _interaction(delta: float) -> void:
+	if game == null or state == null or not is_local_control:
+		_cancel_hold()
+		return
+	var is_pad := input.is_gamepad()
+	var down := false
+	var pressed := false
+	var screen_pos := Vector2.ZERO
+	var point := Vector3.INF
+	if is_pad:
+		down = input.is_down("gather")
+		pressed = input.just("gather")
+		screen_pos = _screen_of_world(cursor_pos + Vector3(0.0, 1.2, 0.0))
+		point = cursor_pos
+	else:
+		var local := view_container.get_local_mouse_position() if view_container != null else Vector2.ZERO
+		var inside: bool = view_container != null and Rect2(Vector2.ZERO, view_container.size).has_point(local)
+		down = inside and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
+		pressed = down and not _hold_prev_down
+		screen_pos = local
+		point = ground_at(local) if inside else Vector3(INF, 0.0, INF)
+	_hold_prev_down = down
+	var hk: String = game.hover_kind(state.index) if game.has_method("hover_kind") else ""
+	if pressed and not _hold_active:
+		if hk == "ballista":
+			_begin_hold(point if is_finite(point.x) else cursor_pos, screen_pos)
+		elif is_pad and (hk == "lumber" or hk == "mine"):
+			game.click_world(state.index, point)
+		elif is_pad and hk == "" and game.has_method("_hint_gather_guide"):
+			game._hint_gather_guide(state.index)
+	if _hold_active:
+		_tick_hold(delta, down)
+
+
+## 开始长按（选中弩炮按下时）。测试可直接调用后逐帧 _tick_hold(delta, true/false)。
+func _begin_hold(point: Vector3, screen_pos: Vector2) -> void:
+	_hold_active = true
+	_hold_fired = false
+	_hold_time = 0.0
+	_hold_point = point
+	_hold_screen = screen_pos
+	if _hold_ring != null:
+		_hold_ring.show_at(_hold_screen, 0.001)
+
+
+## 长按计时：按住累加并刷新圆形进度；满时触发快速发射（只触发一次）；松开时未触发则视为单击 → 打开瞄准面板。
+func _tick_hold(delta: float, down: bool) -> void:
+	if not _hold_active:
+		return
+	if down:
+		if not _hold_fired:
+			_hold_time += delta
+			var ratio: float = clampf(_hold_time / GameConst.BALLISTA_HOLD_FIRE_TIME, 0.0, 1.0)
+			if _hold_ring != null:
+				_hold_ring.show_at(_hold_screen, ratio)
+			if _hold_time >= GameConst.BALLISTA_HOLD_FIRE_TIME:
+				_hold_fired = true
+				if _hold_ring != null:
+					_hold_ring.clear()
+				game.quick_fire_ballista(state.index)
+	else:
+		var was_fired := _hold_fired
+		var was_point := _hold_point
+		_hold_active = false
+		_hold_fired = false
+		_hold_time = 0.0
+		if _hold_ring != null:
+			_hold_ring.clear()
+		if not was_fired:
+			# 短按松开 → 永远是打开瞄准面板（沿用世界点击入口：主机直接 open_aim_panel / 客户端本地开面板+发指令）
+			game.click_world(state.index, was_point)
+
+
+## 取消长按并隐藏进度环（面板打开/菜单/遥控/阵亡/分屏只读等）。
+func _cancel_hold() -> void:
+	_hold_active = false
+	_hold_fired = false
+	_hold_time = 0.0
+	if _hold_ring != null:
+		_hold_ring.clear()
+
+
+func hold_progress_ratio() -> float:
+	if not _hold_active or _hold_fired:
+		return 0.0
+	return clampf(_hold_time / GameConst.BALLISTA_HOLD_FIRE_TIME, 0.0, 1.0)
+
+
+func is_hold_active() -> bool:
+	return _hold_active
+
+
+func _screen_of_world(world: Vector3) -> Vector2:
+	if camera == null:
+		return Vector2.ZERO
+	if camera.is_position_behind(world):
+		return Vector2.ZERO
+	return camera.unproject_position(world)
 
 
 func _pan(delta: float) -> void:
@@ -297,13 +435,16 @@ func _cursor(delta: float) -> void:
 
 func _set_cursor_visible(visible_now: bool) -> void:
 	if cursor_node:
-		cursor_node.visible = visible_now and input.is_gamepad()
+		cursor_node.visible = visible_now and is_local_control and input.is_gamepad()
 
 
 ## 十一阶段补充：悬停高亮——手柄用圆形光标位置；键鼠用鼠标在本分屏视口内的地面投影点。
 ## 由 GameManager.update_hover 统一判定自己岛上的可交互设施（弩炮/林场/矿场）并切换描边高亮。
 func _update_hover() -> void:
 	if game == null or state == null or not game.has_method("update_hover"):
+		return
+	if not is_local_control:
+		_clear_hover()
 		return
 	var point := Vector3(INF, 0.0, INF)
 	if input.is_gamepad():

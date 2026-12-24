@@ -97,7 +97,10 @@ func _slot_angle_radius(radius_value: float) -> Vector3:
 ## 矿场入口（矿场建筑正面一点），NPC 从这里进入/离开矿场内部。
 func mine_entrance() -> Vector3:
 	if island != null and island.mine_camp != null:
-		return island.mine_camp.global_transform * Vector3(0.0, 0.0, 2.2)
+		# 十二阶段：矿场根节点带视觉缩放 0.8，但入口逻辑坐标保持原值（不随视觉缩放）；
+		# 因此只取朝向基（orthonormalized 去掉根节点 scale），数值与缩放前的 global_transform * (0,0,2.2) 完全一致。
+		var xf: Transform3D = island.mine_camp.global_transform
+		return xf.origin + xf.basis.orthonormalized() * Vector3(0.0, 0.0, 2.2)
 	return island.base_node.global_position if island != null and island.base_node != null else global_position
 
 
@@ -165,6 +168,9 @@ func _paper_arc(st: SurfaceTool, center: Vector2, rx: float, ry: float, a0: floa
 
 
 func _build_visual() -> void:
+	# 十二阶段：NPC 视觉整体缩小 20%——只缩 Worker 根节点，Body/Marker/Shadow 随之一起缩放。
+	# 逻辑坐标 / 槽位 / 寻路半径不变；_body 浮动动画只写 position.y，不会重置本 scale，面向也不变。
+	scale = Vector3.ONE * GameConst.NPC_VISUAL_SCALE
 	var color: Color = owner_state.color if owner_state != null else Color(0.30, 0.62, 0.92)
 	var ink := MeshKit.PAPER_INK
 	var skin := Color(0.96, 0.90, 0.80)   # 浅色纸头

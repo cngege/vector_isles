@@ -42,8 +42,16 @@ main_menu.tscn ──(开始游戏)──> join_screen.tscn ──(≥2 人且�
 | `projectile.gd` | 弩箭抛物线（时长/弧高可参数化） | 可被拦截（`intercept()`）；命中爆炸+回调 |
 | `player_rig.gd` | 每玩家相机（放大 1.5×，可缩放到 2.2）、手柄圆形光标、屏幕震动、输入状态机（含瞄准面板与无人机引爆、面板长按连发、`click_world` 采集/点弩炮） | 状态机：菜单 > 面板 > 无人机遥控（含引爆）> 常规；F/X 不再打开瞄准面板 |
 | `player_hud.gd` | 简化左上角信息（仅岛名+血条）、物资面板（合并资源/研究/NPC/弩炮/苍穹/发电厂/无人机状态/自动起飞）、研究/作战（8 行）/瞄准面板（含弹道预览）、30×30 雷达屏、低血量红框、受击闪屏、紧凑模式、按设备按键提示、淘汰观战模式、**悬停描边层 `HoverOutline`（屏幕空间凸包三层金描边）** | 每个 HUD 位于该玩家的 SubViewport 内 |
-| `main_menu.gd` | 主菜单（左选项/右 Logo）与设置页（**基础设置 / 手柄按键介绍两分页**；全屏 / 三人分屏切换 / 主音量；`GameSettings` 持久化） | 设置改动即时生效并保存；分页切换时面板 700×590 ↔ 1180×750 |
+| `main_menu.gd` | 主菜单（左选项：开始 / **加入游戏** / 设置 / 退出 + 右 Logo）；设置页三页（**基础设置 / 手柄按键介绍 / 键鼠按键介绍**；全屏/三人分屏/主音量/**时间显示位置/默认多人/默认监听端口**；`GameSettings` 持久化）；**加入局域网游戏浮层**（IP/端口/设备/连接状态） | 分页切换时面板 700×680 ↔ 1180×750（固定顶边，分页按钮不跳动）；加入连接走 `Net.join_game` |
+| `mouse_keyboard_guide.gd` | `MouseKeyboardGuide`：设置页「键鼠按键介绍」代码手绘页面（鼠标+紧凑键帽+19 锚点/19 引线/10 条功能说明；`CALLOUTS` 数据接口） | 纯 `_draw()`，无外部图片；1080×460；主代理实现（两次 M4 绘制尝试超时未落盘；M4 负责视觉复核） |
 | `gamepad_guide.gd` | `GamepadGuide`：设置页「手柄按键介绍」的代码手绘页面（Xbox 布局手柄 + 11 条引线功能说明 + 未用键灰显 + Switch Pro 底注；`CALLOUTS` 数据接口） | 纯 `_draw()`，无外部图片；1080×460；主代理代码实现 + M4 子代理视觉复核迭代 |
+| `join_screen.gd` | 集结/等待准备页：本地键鼠/手柄加入+准备；**多人大厅主机开关/监听/等待远程加入**；**客户端大厅**（显示全员槽位/ID/准备状态、本人切换准备、断线重连状态、离开大厅）；倒计时开战（在线走 `Net.host_start_match`） | 主机/客户端共用一页；`_is_remote=Net.is_client()`；本地名单 `JoinRoster` + `Net.publish_local_players` |
+| `game_audio.gd` | `GameAudio`：两首原创循环 BGM 的播放器（menu / game，`LOOP_FORWARD` 无缝、切曲淡入淡出、音量 -8 / -13 dB） | 主菜单/集结 `MenuAudio` 播 menu，对局 `GameAudio` 播 game；`tools/gen_phase12_bgm.py` 离线合成 WAV |
+| `game_clock_overlay.gd` | `GameClockOverlay`：全局时间浮层（已游玩 mm:ss + 系统 HH:MM:SS；五档位置；分屏时按 HUD 实际矩形避让） | 单份全局 Control，位于分屏之上/VictoryLayer 之下；读 `GameSettings.get_time_display()`（每 0.2s）与 `game.elapsed_time` |
+| `input_type_badge.gd` | `InputTypeBadge`：分屏右上角 64×40 纯代码图标（键鼠 / 手柄，无文字、无子节点、不拦鼠标、玩家色点缀） | 由 `PlayerHUD` 创建并定位 `(视口宽-64-12, 12)`；`state.kind` 驱动；观战隐藏 |
+| `hold_progress_ring.gd` | `HoldProgressRing`：弩炮长按快发的圆形进度环（深色底圆 + 轨道 + 金色进度弧 + 端点亮点，约 40px） | `PlayerRig` 作为 HUD 子节点创建并跟随光标；`_begin_hold/_tick_hold` 驱动 |
+| `net_manager.gd` | autoload `Net`：ENet 主机/客户端、大厅状态、持久 `client_id`、断线自动重连、`start_match`/`restart`/`match_closed`、白名单指令 RPC、无人机输入、HUD 提示/爆炸广播、0.1s 快照广播 | `scripts/net/net_manager.gd`；RPC 方法挂在 `/root/Net`（常驻跨场景）；`Session` 传对局名单；`GameManager` 仅通过 `_get_net()` 调用 |
+| `game_replicator.gd` | `GameReplicator.capture(game)` / `.apply(game, snap)`：主机权威快照的捕获与客户端应用（玩家字段、弩炮/发电厂/发射塔/苍穹/实验室、NPC 镜像、无人机镜像、弹道镜像、树木、淘汰/结算） | 纯值类型快照（2 人约 6–7KB / 4 人满 24 NPC 约 13KB）；幂等；客户端不跑模拟（关闭 PlayerState/Worker/Drone 本地 `_process`） |
 
 ## 3. 可见性模型（normative）
 
@@ -239,13 +247,14 @@ researching --(研究所被摧毁)--> available（进度取消）
 
 ## 12. 确定性验证
 
-`tests/smoke_test.gd`（headless `--script`，当前 **698 项断言**）覆盖：集结规则、资源/研究状态机、研究所摧毁与修复、
+`tests/smoke_test.gd`（headless `--script`，当前 **877 项断言**）覆盖：集结规则、资源/研究状态机、研究所摧毁与修复、
 随机岛屿/资源刷新、可见性规则、共享环境资源、NPC 刷新上限与最后一名补充、**NPC 导航网格/寻路路径/6 名 NPC 分散站位**、
 弩炮研究门槛与 5/10 伤害、弩炮瞄准面板/弹道预览数据/命中与落空/从设备位置发射、**九阶段多目标瞄准单位/长按快速调角/重开面板不刷新角度/每次发射后偏差角重新随机并按新偏移重新命中/瞄准面板装填冷却显示与就绪态（标题不重复）**、
 无人机生产/航弹/自动飞控 50% 成功失败（注入 lost_roll）/远控雷达 900 格与设备像素/**九阶段雷达己方薄荷绿标记与图例/不自动投弹/手动逐枚投掷/36 秒存活/双弹挂架 60×2 伤害/科技显示名「双弹挂架」**、
 **树木缩小/耗尽/≤3 棵在林场附近补种（生长动画+距离/净空断言）**、**十阶段：按颜色预置岛名随机且不重复（12 组种子+实际对局）/红蓝不同名/手柄断开仅对应玩家显示断连提示（文案/居中/小幅循环缩放/重连隐藏/4 人隔离）/NPC 剪纸小人结构保留**、
 **十一阶段：研究/作战面板长按连续快速切换（延迟内不重复/按住加速/到底夹紧/松开停止/短按 1 行）；NPC 每次点击只调 1 名（闲置优先、跨工种调拨两个方向、全部已在该工种、目标保持工种）；取消 F 热键+点击弩炮设施打开瞄准面板（鼠标与手柄圆形光标、判定半径、远处不触发）；自动飞控 50% + 自动起飞开关（未研究/非自动拒绝、预挂弹、生产完成自动发射、关闭不发射、已就绪立刻起飞、切回远控不生效）；三人分屏等面积三列面积/尺寸/铺满断言、等尺寸居中（同宽同高/垂直居中/右侧列/左侧半高）、背景层存在与铺满/位于下层、切回移除、设置读写持久化、新对局读取、淘汰重排、设置页按钮切换与文本/持久化、窄视口紧凑面板不越界**、
 **十一阶段补充（二）（设置页手柄按键介绍）：设置页两个分页按钮存在与初始高亮；默认基础页显示原设置行、隐藏手柄页；点击切到手柄页（标题/高亮/内容切换/面板 700×590↔1180×750/分页按钮不跳动/1440×810 内不越界/手柄图 1080×460）；11 条 callout 数据完整且有功能关键词（LB/RB/BACK/START/A/B/X/RT·ZR/左摇杆/右摇杆/十字键）；11 个锚点在控件范围内且互不重合、实际绘制 11 条引线；手柄 A 激活分页按钮切回、十字键左右在分页按钮上切换且焦点跟随、手柄 A/B/Esc 开关设置、重开默认基础页、基础页音量滑条回归可用**、
+**十二阶段：弩炮长按（选中未开面板按住进度增长+圆形进度环显示/未满松开开面板不发射/按满 0.55s 自动瞄准+快速发射+装填+不开面板/装填不连发/松开不误开/面板内按下即发射/未选中点击不开/真实手柄 A 按住端到端）；选中营地才指派（未选中点树/矿/空白不指派+提示、点击选中林场/矿场指派、1/2/3 仅选中对应营地、闲置优先/跨工种/调拨回归、手柄短按开面板）；设施与 NPC 0.8 缩放（六类固定设施+动态发射塔/苍穹/发电厂/弩炮、升级不叠加、NPC 根/身体世界缩放、矿场入口逻辑值不变、树不缩放、悬停仍正确）；时间浮层（已游玩/系统时间格式、默认上方正中、五档象限/不越界/避开图标与顶栏、跟随设置）；输入图标（按设备区分、64×40、无文字子节点、各分屏右上角、不拦鼠标、类型变化跟随）；BGM（资源可加载≥20s、LOOP_FORWARD、切曲/停止、主菜单与对局自动接入）；设置/加入浮层/集结多人大厅（新字段/端口解析/五档循环/多人开关/加入浮层校验/多人开关监听/本地名单发布/准备/关闭）；键鼠页（第三分页/1180×750 不越界/10 说明 19 锚点 19 引线/关键词/互不重合/十字键合页/三按钮不越界）；联机复制（主机/客户端受控席位、远程只读无手柄光标、快照同步资源/血量/弩炮 Lv2/0.8/NPC/岛屿/分屏、白名单指令执行、未知指令忽略、淘汰/结算幂等、Net 监听/关房基线）**、
 苍穹 15 秒冷却与升级（11 秒）/手动装填与弹药消耗/拦截无人机与弩箭、低血量与受击反馈、**按键提示按设备区分**、**手柄 A 点击菜单/开关/暂停菜单**、
 淘汰缩略与游戏结束画面、结算画面、主菜单左右布局与设置页、**屏幕震动/缩放上限/伤害飘字**、
 暂停菜单、相机 1.5×、分屏/HUD 归属、**建筑占位多种子不重叠**、**矿脉无限可采 / 树木有限+≤3 棵自动补种**、
@@ -669,6 +678,74 @@ researching --(研究所被摧毁)--> available（进度取消）
   - 底注「图示为 Xbox 布局 · Switch Pro 自动交换 AB/XY（按手柄上印刷字母对应）· 灰色按键暂未使用」；`callout_entries()` / `callout_count()` / `anchor_points()` / `line_count()` 供 smoke 断言；`tests/preview_gamepad_guide.tscn` 单独预览。
   - 视觉复核：M4 子代理用 `read_image` 复核两轮（手柄可辨识度、按键字母、11 条引线不交叉/不压字、文字不溢出、分页按钮位置）；主代理在设置页内截图并纳入 `docs/screenshots/gamepad_guide.png`、`gamepad_guide_preview.png`、`settings.png`。
 - 已知边界：手柄图是静态自定义绘制（不含动态按键反馈/设备检测高亮）；Switch Pro 仅以底注说明按物理位置交换 AB/XY；手柄分页在 1440×810 下完整显示，更小窗口（如 1152×648）可能超出面板，主菜单面向项目固定 1440×810 窗口。
+
+---
+
+## 38. 十二阶段：BGM / 弩炮长按快发 / 选中营地指派 / 时间与设备图标 / 键鼠页 / 0.8 缩放 / 局域网联机
+
+需求原文见 `docs/REQUIREMENTS-phase12.md`。八项需求与实现、边界如下。
+
+### 38.1 背景音乐（两首原创循环）
+- `tools/gen_phase12_bgm.py`（numpy 离线合成，可复现；`--check` 校验哈希/接缝/帧对齐）生成：
+  - `assets/audio/bgm_menu.wav`：108 BPM、C 大调五声音阶、16 小节 A–A2–B–A3；木琴/马林巴主旋律 + 钟琴高八度 + 尤克里里扫弦/琶音 + 轻贝斯 + 软底鼓 + 16 分沙锤/轻拍手/clave；35.556 s、44.1 kHz mono 16-bit、RMS −16.2 dBFS、峰值 −2.2 dBFS。
+  - `assets/audio/bgm_game.wav`：60 BPM、12 小节 48 s、Am9→Fmaj9→Cmaj7→Em7→Dm9→Am9；失谐暖 pad + 持续低音 + 稀疏卡林巴/钟琴 + 极轻空气脉冲；无鼓点；32 kHz mono、RMS −20.0 dBFS、峰值 −7.0 dBFS。
+  - 无缝循环：整段模 N 周期合成（音符/尾音回绕、循环 FFT 混响），且长度取 **256 帧整数倍**（菜单 1,568,000 / 对局 1,536,000）以避开 Godot 4.7 `AudioStreamWAV` 前向循环 `loop_end` 回绕越界读 1 帧的问题（实测坑，已记入脚本注释与汇报）。
+- `scripts/core/game_audio.gd`：`class_name GameAudio extends Node`；`play_bgm("menu"/"game", fade_in=0.4)`、`stop_bgm(fade_out=0.3)`、`current_bgm()`、`is_bgm_playing()`、`bgm_player()`、`set_bgm_enabled()`；懒创建唯一 `AudioStreamPlayer`（bus=Master、PROCESS_MODE_ALWAYS）；运行时 `duplicate()` 强制 `loop_mode=LOOP_FORWARD / loop_begin=0 / loop_end=总帧数`；切曲淡出旧→淡入新；同曲重复调用不重启；`MENU_VOLUME_DB=-8`、`GAME_VOLUME_DB=-13`（相对素材，对局比主菜单再轻约 9 dB）；受主音量总线影响；暂停菜单时 BGM 继续。
+- 接入：`main_menu` `_setup_menu_bgm()` 创建 `MenuAudio` 播 menu；`join_screen` 同样播 menu；`GameManager._setup_audio()` 创建 `GameAudio` 播 game；节点随场景释放自动停止。
+
+### 38.2 弩炮：未开面板仅选中时——单击开面板 / 长按快速发射（圆形进度）
+- 判定条件：`PlayerRig._interaction(delta)` 每帧在 `_update_hover()` 之后运行；仅当 `game.hover_kind(index)=="ballista"`（光标悬停选中己方弩炮）且 `hud.is_panel_open()` 为假时进入长按状态机（键盘鼠标左键 / 手柄 A 两路）。
+- 状态机（`_begin_hold/_tick_hold/_cancel_hold`，测试可确定性调用）：
+  - 按下 → `_hold_active=true`，`HoldProgressRing` 在光标处显示（HUD 子节点、z=50）；按住每帧 `_hold_time += delta`，进度 `ratio = _hold_time / BALLISTA_HOLD_FIRE_TIME (0.55s)`；进度环为小型正圆（R=16，直径约 44px：深色底圆+深紫外环+轨道+深紫底金弧+亮金芯+端点亮点）。
+  - **未满松开 = 单击** → 调 `click_world(index, hold_point)` → 选中弩炮 → `open_aim_panel`（与十一阶段一致；客户端本地开 HUD+发 `open_aim_panel` 指令）。
+  - **按满 0.55s** → `_hold_fired=true`、隐藏进度环、`game.quick_fire_ballista(index)`；松手不再开面板；装填中长按只提示不连发（`quick_fire_ballista` 先检查 cooldown/资源/目标）。
+  - `quick_fire_ballista`：未初始化瞄准时先 `_init_aim_default(st)`（最近敌人方位+推荐仰角，与首次开面板相同）→ `fire_ballista_aimed(st)`（正常扣箭、随机偏移、冷却 10s、弹道/爆炸/提示）。不打开瞄准面板。
+  - 提前返回分支（面板打开/远控/暂停/阵亡/只读分屏）调用 `_cancel_hold()` 清进度环。
+- **瞄准面板内不变**：`_panel_input` 的瞄准分支仍 `input.just("confirm")` → `game.on_panel_confirm(index)` → `fire_ballista_aimed`，按下即发射，不走长按状态机。
+- 常量：`GameConst.BALLISTA_HOLD_FIRE_TIME=0.55`、`HOLD_RING_RADIUS=16`。
+
+### 38.3 林场/矿场：仅光标选中时按键才指派
+- `GameManager.click_world(index, point)` 改为：先 `update_hover(index, point)` → `_activate_selected_facility(index)`；按 `hover_kind(index)` 分派：
+  - `ballista` → `open_aim_panel`（短按/长按由 PlayerRig 决定是否调用）；
+  - `lumber` → `order_gather_nearest(RES_WOOD)`（最近树木，1 名）；
+  - `mine` → `order_gather_mine`（在最近铁/铜矿脉中选离矿场最近的一处，1 名）；
+  - `""` → 不指派，仅 `hud.flash_hint("将光标移到己方林场/矿场后点击指派；弩炮：单击瞄准、长按快速发射")`。
+- 鼠标：`_mouse_click_gather` 更新 hover 后，若选中弩炮则直接 return（由 PlayerRig 长按状态机处理短/长按）；否则走 `click_world`（选中营地即指派）。空白处只提示。
+- 手柄：`_interaction` 在 A 按下（`input.just("gather")`）时：选中弩炮 → 开始长按；选中营地 → 立即 `click_world` 指派；空白 → 提示。
+- 键盘 1/2/3：`_actions` 改调 `game.gather_shortcut(index, res_type)`——仅 `RES_WOOD` + 选中林场，或 `RES_IRON/RES_COPPER` + 选中矿场才生效；否则提示先选中营地；每次仍只调 1 名（闲置优先、否则跨工种调拨的十一阶段规则不变，`order_gather_nearest`/`order_gather` 保留）。
+- `click_world` 的规则同样适用于联机客户端：客户端本地 `update_hover` 校验选中后才发送白名单指令（`gather_camp/gather_type/open_aim_panel/quick_fire_ballista`）。
+
+### 38.4 时间显示（已游玩 + 系统时间，可切位置）
+- `GameClockOverlay`（`scripts/game/game_clock_overlay.gd`，单份全局 Control，`mouse_filter=IGNORE`，z_index=10，位于分屏之上、VictoryLayer(5)/暂停层(20) 之下）：`已游玩 mm:ss · 系统 HH:MM:SS`（本地时区；`Time.get_time_dict_from_system()`；已游玩分钟可 >59，如 75:03）。`game.elapsed_time` 驱动（客户端由快照同步 elapsed）。
+- 五档：`top_center`（默认，水平居中、上方 y≈9；分屏时若与 HUD 顶栏/右上角图标重叠则保持水平居中下移到其下方，实测 2p y≈75、3p/4p y≈60–72）/ `top_left` / `top_right` / `bottom_left` / `bottom_right`（`avoid_hud_overlap=true`：按场景内各 HUD 的顶栏/图标/底部提示实际矩形避让，底部两档上移；独立实例化时用基准 y=9/88/84/vp.y-50-h）。
+- 设置：基础设置新增 `TimeRow/TimePositionButton`（初始在 `_settings["time_display"]`，点击循环 5 档，写入 `ui/time_display`；`GameSettings.get_time_display()/set_time_display()/next_time_display()/time_display_label()`；非法归一为 top_center）。主菜单设置页按钮、GameSettings、HUD 浮层实时读取（每 0.2s 重读设置）。
+- 测试接口：`time_text()/played_text()/system_text()/chip_rect()/current_mode()/refresh_now()`、`display_override`、`elapsed_override`、`unix_override`。
+
+### 38.5 键鼠按键介绍页（设置第三分页）
+- `MouseKeyboardGuide`（`scripts/ui/mouse_keyboard_guide.gd`，`class_name`）：1080×460 设计，纯 `_draw()` 无外部图片。左侧/中部：鼠标（圆角机身、左键金边高亮、右键、金边滚轮+刻线、底部装饰）与紧凑键帽（左组 1/2/3、Q、W、A、S、D；右组 R、T、Backspace、Tab、Esc、F、Shift、Enter——按真实相对位置成组；键帽圆角、纸感高光、特殊键金边）。
+- 右/左两列 10 条说明（`CALLOUTS`，每条 `keys/title/desc/col`）：营地快捷指派（1/2/3）、建造升级弩炮（Q）、移动镜头（WASD）、选中弩炮左键（单击/长按）、缩放（鼠标滚轮）、选中林场矿场左键、三大面板（R/T/Tab）、暂停/确认/关闭（Esc/Enter/Backspace，合并一块）、手动投掷航弹（F）、远控加速（Shift）。
+- 19 个锚点（`ANCHORS`：3 个鼠标区 + 16 键）各一条引线（`_routes`，19 条；`line_count()==19`）；走线：左列车道 292/284/276/268(弩炮)/260(滚轮)/252(营地)；右列顶部只留 y=24（R/T/Tab）与 y=48（Esc/Enter/Backspace）两条横向总线，车道 810(R/T/Tab)/794(暂停·确认·关闭)/786(F，从 F 右缘水平出线)/798(Shift)；Esc 与 Enter 共用 x=636 键缝上行、Backspace 从顶缘上行汇入 y=48（同属一块）；经几何核对所有折线互不交叉、不穿过任何键帽文字。`anchor_points()` 返回 19 个当前控件坐标；`callout_count()==10`、`callout_entries()` 深拷贝。
+- 设置页 `TabRow` 改三按钮（基础设置 170 / 手柄按键介绍 210 / 键鼠按键介绍 210，间距 10；基础页 700 宽可容纳）；`_switch_settings_page` 支持 `mouse`（标题「键鼠按键介绍」、面板 1180×750、显示 `MousePage`）；`_step_settings_page` 支持三页循环（十字键左右/键盘左右），`_current_tab_button()` 焦点跟随；`current_settings_page()`。
+- 预览：`tests/preview_mouse_keyboard_guide.tscn`（1180×750 深紫卡片 + 1080×460 控件）。说明：两次派 M4 子代理绘制均长时间调研未落盘（零产出），由主代理按规格实现；M4 负责截图视觉复核。
+
+### 38.6 设施与 NPC 视觉缩小 20%
+- 常量：`GameConst.FACILITY_VISUAL_SCALE=0.8`、`NPC_VISUAL_SCALE=0.8`（文件末尾追加）。
+- `Buildings.apply_facility_scale(node)`：幂等设 `node.scale=0.8`（不乘算）；在 `add_base/add_lumber_camp/add_mine_camp/add_research_lab/add_drone_pad/add_sky_guard/add_power_plant` 末尾、`_build_ballista`/`_build_power_plant` 入口调用（首次建造 + 升级重建共用，根 scale 恒 0.8，不会叠成 0.64）；`IslandBuilder._apply_facility_scale(island)` 在固定设施落岛后统一确认。子网格/标签/纸影/`Highlight`（光环/提示）随根缩放；`Visibility.apply_layers` 递归正常。
+- Worker：`_build_visual` 里 `scale=0.8`（Body/Marker/Shadow 继承，`_body.position.y` 浮动不重置 scale）；`mine_entrance()` 由 `global_transform*(0,0,2.2)` 改为 `origin + basis.orthonormalized()*(0,0,2.2)` 保持原逻辑入口；矿场槽位/寻路半径不变。
+- 不缩放：树/矿脉/地形。逻辑坐标、占位、点击/悬停半径、相机边界、资源点位置不变。实测世界 AABB 高度全部 ×0.800（基地 9.74→7.79、研究所 6.92→5.54、林场 4.20→3.36、矿场 3.51→2.81、发射塔 6.07→4.86、苍穹 6.23→4.98、发电厂 6.78/7.18/7.58→5.42/5.74/6.06、弩炮 Lv1 4.0→3.2、NPC Body 1.37→1.10）。
+- 观察：0.8 缩放后弩炮/林场悬停半径与屏幕描边仍按原逻辑工作（测试覆盖）；NPC 与其他单位/树相对比例协调。
+
+### 38.7 局域网多客户端联机（主机权威）
+- 传输：autoload `Net`（project.godot `[autoload] Net="*res://scripts/net/net_manager.gd"`），Godot 高层多人 `ENetMultiplayerPeer`（UDP；主机 `create_server(port,16)`，客户端 `create_client(ip,port)`；`PROTOCOL_VERSION=12`；快照间隔 0.1s；重连延迟 1.5s；连接超时 5s）。面向同局域网 IPv4；默认端口 24567（可在设置改）。
+- 角色与状态：`role ∈ {NONE=0, HOST=1, CLIENT=2}`；`lobby = {players:[{slot, local, client_id, peer_id, kind, joy_device, ready, connected, name}], started, seed, in_game}`；`session_players`、`local_slots`、`peer_to_slot`、`match_seed`、`game_node`。
+- 身份与重连：客户端连上后发 `_rpc_hello{client_id, kind, version}`；主机大厅中为新客户端分配 `client_id`（1001 起递增；重连用旧 ID 可复用），加入后 `ready=false`（由客户端自己按 A/空格/回车/点击切换准备）；`clientId, host, port` 存 `user://net_identity.cfg`（本机身份；同一主机重连时带上旧 ID）。**对局中 hello 必须匹配当前 `session_players` 中某远程席位的 `client_id`** → 复用原席位（更新 peer_id）、回 `welcome(mode=game, players, seed, slot, lobby)` + 立即发一帧快照；不匹配 → `rejected("对局进行中：请使用原分配的联机 ID 重连")`。大厅中同 ID 重连恢复原条目（重连后重新未准备）。客户端 `_handle_client_lost` 关闭 peer 但保留角色/大厅/game_node，`_process` 按 1.5s 周期 `_start_client_peer()` 自动重连并重发 hello；重连成功 `reconnected` 信号 → 若仍在 game 场景且 game 节点玩家数匹配则保留场景、`game.net_on_reconnected()`，否则切回 game；大厅断线同理回 lobby。主机 `peer_disconnected`：对局中保留席位（`peer_id=0`、`connected=false`，`client_id` 保留）；大厅中移除该远程条目并广播。主机 `close_room(notify=true)` 广播 `_rpc_match_closed` 后关服；客户端收到后重置并回主菜单（`_return_to_menu` 同理）。
+- 大厅/开战流程：主菜单「加入游戏」浮层（`JoinOverlay`：IP / 端口 / 我的设备 键鼠·手柄 / 说明 / 状态 / 加入·取消；键盘输入、手柄焦点+ A；空 IP 校验；连接失败/拒绝状态显示）→ `Net.join_game(ip, port, kind)` → 主机 `welcome(mode=lobby)` → 客户端 `Net._goto_scene(join_screen.tscn)` 进入客户端大厅（`join_screen._is_remote=true`：隐藏多人开关，显示所有槽位、自己的 ID、准备状态；`_remote_toggle_ready` → `Net.client_toggle_ready` → `_rpc_client_ready`）。主机集结页 `MultiplayerCheck`：「开启多人联机（作为主机）」默认取 `network/multiplayer`，打开时 `Net.host_lobby(port)` 监听并 `_publish_local_roster()`；本地名单（`JoinRoster`）与远程条目合并由 `Net._host_rebuild` 维护（本地在前、远程按加入顺序；总上限 4，满时拒绝/提示）。`_all_ready`：主机在线时按 `Net.lobby_players()` 全部 ready 且 ≥2；倒计时 3s → `join_screen._start_game` → `Net.host_start_match()`：生成 `session_players`（本地玩家 `local=true, joy_device=本机；远程 local=false, joy_device=-1, client_id`）、`match_seed=randi()&…`、`local_slots`、`peer_to_slot`，`Session.configure_match(... role="host")`，广播 `_rpc_start_match`，切 `game.tscn`；客户端收到后按 `client_id` 找到 `my_slot`，配置 `Session`（`role="client", local_slots=[my_slot]`），切 `game.tscn`。
+- 对局同步（`GameReplicator`）：两端以同一 `match_seed` 初始化 `GameManager.rng.seed` → 岛屿/资源/树/初始 NPC 生成一致；`GameManager._ready`：`net_online`/`net_client` 来自 Session，客户端 `_process` 不跑模拟（`if net_client: return`；elapsed 由快照写）；`_create_player` 设 `rig.is_local_control = _slot_is_local(index)`（远程 rig：input 置中性、不读输入、不显示手柄光标、不悬停、不弹面板）。主机 `Net._process` 每 0.1s `game.net_capture_snapshot()` → `_rpc_snapshot.rpc(snap)`（无客户端时不抓取）；客户端 `_rpc_snapshot` → `game.net_apply_snapshot(snap)`（无 game 节点时暂存 pending；`attach_game` 时应用）。快照顶层 8 键：`version, elapsed_time, finished, winner_index, elimination_order, settlement, players[], projectiles[]`；每玩家含资源/血量/存活/弩炮等级/瞄准/冷却/研究/实验室/发电厂/无人机生产/程序/拦截弹/NPC 计时/统计，以及 `workers[]`（位置/朝向/state/可见/目标矿/浮动/目标资源下标）、`drone`（位置/朝向/控制/弹数/存活/boost/rotor 等）、`trees[]`；`projectiles[]`=弹道镜像参数（客户端真实 `Projectile` 镜像但 `on_hit` 空、只播到达爆炸，不写 `game.projectiles`，故弩箭命中不再广播 explosion fx，避免双爆）。`apply`：写字段→同步树→`_sync_ballista`/`_sync_buildings`（实验室显隐、动态建发射塔/苍穹/发电厂/弩炮，均走 `Buildings` 既有函数，自带 0.8 缩放与层）→worker 镜像（按快照数量对齐增删，`set_process(false)`，位置/朝向/状态/搬运视觉，`target_node` 下标按 `trees` 对齐）→drone 镜像（`Drone.new().setup`、关本地 process、位置/rotor/雷达）→`emit_changed`→淘汰（`alive` false：darken 一次 + `show_defeated/hide_radar/enter_spectator_mode/clear_hover`，≥2 存活才重排）→弹道镜像→结算（`finished` 且无结算 → `game.finished=true` + `_show_settlement(winner)`，防重）；全部幂等、不 emit 主机回调信号。
+- 客户端指令（白名单）：`PlayerRig`/`GameManager` 入口在 `net_client` 时经 `_delegate_cmd(index, cmd, args)`（统一剥掉首位 index）→ `Net.send_command` → `_rpc_command`（reliable）→ 主机按 `peer_to_slot[sender]` 取席位 → `GameManager.net_execute_command(slot, cmd, args)`：`build_ballista / open_aim_panel / adjust_aim / fire_ballista_aimed / quick_fire_ballista / gather_camp / gather_type / gather_mine / start_research / ops_confirm / program_confirm / program_move / detonate_remote`；`on_panel_confirm` 客户端按本地 HUD 当前面板翻译成具体指令（研究/作战行/瞄准发射/积木确认）——主机 HUD 不需要同步远程玩家的选中项；`program_move_selected` 等返回乐观值；`Net.command_rx_count` 记录实际收到。远控无人机：`PlayerRig` 遥控分支改调 `game.steer_remote_drone(index, vec, boost)`——主机直接驱动，客户端 `Net.send_drone_input`（75Hz 级节流、变化才发、`unreliable_ordered`）→ 主机 `net_execute_drone_input`。`open_aim_panel` 客户端本地先开 HUD 面板再发指令；`fire_ballista_aimed` 由主机执行后快照同步冷却/弹道。
+- 提示/特效：`PlayerHUD.flash_hint` 统一回调 `game._net_on_hint`；主机在线且非回放时 `Net.broadcast_hint(index,text)` → 客户端 `_rpc_hint` → `game.net_apply_hint`（`_net_applying_hint` 防止回环）→ 远程玩家分屏也能看到自己的提示、所有客户端看到同一提示；客户端本地提示（如未选中点击）不广播。`GameManager.spawn_explosion` 主机广播 `_rpc_fx("explosion")` → 客户端 `net_apply_fx` 本地播放（`_net_applying_fx` 防回环）；Worker 死亡走 `spawn_explosion` 有广播；`Projectile`/`Interceptor` 等直接 `Explosion.burst` 不广播（弹道镜像自行播到达爆炸；Interceptor 实体未同步是已知边界）。
+- 主菜单/集结/设置接入：`main_menu.tscn` 新增 `JoinGameButton`、`JoinOverlay`（IP/端口/设备/信息/状态/按钮）、设置三页（TimeRow/NetRow/PortRow：− LineEdit +；TimePositionButton 循环 5 档）；`GameSettings` 新增 `time_display/multiplayer/port`（`ui/time_display`、`network/multiplayer`、`network/port`；端口合法 1024–65535，非法回退 24567）；`join_screen.tscn` 新增 `MpRow(MultiplayerCheck/MpAddress)`、`NetInfo`；`join_screen.gd` 主/客两模式。主菜单「加入游戏」打开浮层；`Net` 信号 `joined_lobby/connection_failed/rejected/status_changed` 驱动状态文案与场景跳转（`_goto_scene` deferred 防重入）。
+- 结果（真实双进程自检 `tests/lan_selftest_host.gd` + `lan_selftest_client.gd`，端口 34990，headless）：主菜单浮层 → 客户端加入大厅获 ID 1001（未准备）→ 准备 → 3s 倒计时双方进 game（主机 local_slots=[0]、客户端 [1]，rig 控制标记/远程无光标正确）→ 主机建 P1 弩炮 Lv1 快照同步客户端 → 客户端指令建 P2 弩炮 Lv1 成功（cmd_rx=1）→ 客户端点击选中林场指派成功（主机 p1_chop 0→1、客户端镜像同步、cmd_rx=2）→ 客户端 `_handle_client_lost("模拟断线")` 自动用同 ID 1001 重连（同场景恢复、seat_ok、快照继续）→ 重连后客户端再发建 Lv2 成功（p1_level=2、cmd_rx=3）→ 主机 `_return_to_menu` 关房 → 客户端自动回主菜单、`Net.role=NONE`。主机/客户端日志 `HOST_ALL_OK` / `CLIENT_ALL_OK`。
+- 已知边界：主机权威 + 10Hz 快照（约 0.1s 级延迟；客户端不跑模拟）；快照 2 人 4–7 NPC 约 6–7KB（4 人满 24 NPC 最坏约 13KB，10Hz reliable ≈140KB/s LAN 可接受）；未逐项同步：苍穹拦截弹实体、部分直接 `Explosion.burst` 的爆炸、受击闪屏/伤害飘字、音效；远程玩家分屏只读（不显示手柄光标、不打开本机面板；本机自己的面板正常）；主机暂停只停主机本地模拟；仅主机可结算后「再来一局」（客户端按钮显示「等待主机重开…」）；主机退出/关闭房间/换主机不保留对局；断线重连依赖本机 `client_id` 与同一主机；ENet/UDP 需系统防火墙放行、面向同局域网 IPv4，无房间列表/公网穿透/中继；未做 NAT 穿透、加密与反作弊；联机测试需本机允许 UDP 34990/34957 等测试端口；`Net` 是常驻 autoload，`--script` 测试场景也会加载。
 
 
 

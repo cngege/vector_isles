@@ -1,4 +1,4 @@
-[gd_scene load_steps=12 format=3]
+[gd_scene load_steps=13 format=3]
 
 [ext_resource type="Script" path="res://scripts/ui/main_menu.gd" id="1_menu"]
 [ext_resource type="Script" path="res://scripts/ui/ui_backdrop.gd" id="2_backdrop"]
@@ -9,6 +9,7 @@
 [ext_resource type="StandardMaterial3D" path="res://assets/env/deco_island_material.tres" id="7_islemat"]
 [ext_resource type="Texture2D" path="res://icon.svg" id="8_logo"]
 [ext_resource type="Script" path="res://scripts/ui/gamepad_guide.gd" id="9_guide"]
+[ext_resource type="Script" path="res://scripts/ui/mouse_keyboard_guide.gd" id="10_mkguide"]
 
 [sub_resource type="StyleBoxFlat" id="CardStyle"]
 content_margin_left = 30.0
@@ -105,9 +106,9 @@ script = ExtResource("2_backdrop")
 
 [node name="LeftPanel" type="PanelContainer" parent="UI/Root"]
 anchor_left = 0.05
-anchor_top = 0.16
+anchor_top = 0.07
 anchor_right = 0.42
-anchor_bottom = 0.85
+anchor_bottom = 0.91
 grow_horizontal = 2
 grow_vertical = 2
 theme_override_styles/panel = SubResource("CardStyle")
@@ -146,6 +147,12 @@ custom_minimum_size = Vector2(0, 18)
 custom_minimum_size = Vector2(320, 64)
 size_flags_horizontal = 4
 text = "开始游戏"
+theme_override_font_sizes/font_size = 28
+
+[node name="JoinGameButton" type="Button" parent="UI/Root/LeftPanel/Margin/VBox"]
+custom_minimum_size = Vector2(320, 64)
+size_flags_horizontal = 4
+text = "加入游戏"
 theme_override_font_sizes/font_size = 28
 
 [node name="SettingsButton" type="Button" parent="UI/Root/LeftPanel/Margin/VBox"]
@@ -305,18 +312,23 @@ theme_override_constants/outline_size = 8
 [node name="Sep1" type="HSeparator" parent="UI/Root/SettingsOverlay/CenterPanel/Margin/VBox"]
 
 [node name="TabRow" type="HBoxContainer" parent="UI/Root/SettingsOverlay/CenterPanel/Margin/VBox"]
-theme_override_constants/separation = 14
+theme_override_constants/separation = 10
 alignment = 1
 
 [node name="TabBasicButton" type="Button" parent="UI/Root/SettingsOverlay/CenterPanel/Margin/VBox/TabRow"]
-custom_minimum_size = Vector2(200, 46)
+custom_minimum_size = Vector2(170, 46)
 text = "基础设置"
-theme_override_font_sizes/font_size = 22
+theme_override_font_sizes/font_size = 20
 
 [node name="TabGamepadButton" type="Button" parent="UI/Root/SettingsOverlay/CenterPanel/Margin/VBox/TabRow"]
-custom_minimum_size = Vector2(260, 46)
+custom_minimum_size = Vector2(210, 46)
 text = "手柄按键介绍"
-theme_override_font_sizes/font_size = 22
+theme_override_font_sizes/font_size = 20
+
+[node name="TabMouseButton" type="Button" parent="UI/Root/SettingsOverlay/CenterPanel/Margin/VBox/TabRow"]
+custom_minimum_size = Vector2(210, 46)
+text = "键鼠按键介绍"
+theme_override_font_sizes/font_size = 20
 
 [node name="VideoRow" type="HBoxContainer" parent="UI/Root/SettingsOverlay/CenterPanel/Margin/VBox"]
 theme_override_constants/separation = 16
@@ -362,6 +374,53 @@ text = "80%"
 horizontal_alignment = 2
 theme_override_font_sizes/font_size = 22
 
+[node name="TimeRow" type="HBoxContainer" parent="UI/Root/SettingsOverlay/CenterPanel/Margin/VBox"]
+theme_override_constants/separation = 16
+
+[node name="Label" type="Label" parent="UI/Root/SettingsOverlay/CenterPanel/Margin/VBox/TimeRow"]
+size_flags_horizontal = 3
+text = "时间显示位置"
+theme_override_font_sizes/font_size = 24
+
+[node name="TimePositionButton" type="Button" parent="UI/Root/SettingsOverlay/CenterPanel/Margin/VBox/TimeRow"]
+text = "上方正中（点击切换）"
+theme_override_font_sizes/font_size = 20
+
+[node name="NetRow" type="HBoxContainer" parent="UI/Root/SettingsOverlay/CenterPanel/Margin/VBox"]
+theme_override_constants/separation = 16
+
+[node name="Label" type="Label" parent="UI/Root/SettingsOverlay/CenterPanel/Margin/VBox/NetRow"]
+size_flags_horizontal = 3
+text = "默认开启多人联机"
+theme_override_font_sizes/font_size = 24
+
+[node name="MultiplayerCheck" type="CheckButton" parent="UI/Root/SettingsOverlay/CenterPanel/Margin/VBox/NetRow"]
+
+[node name="PortRow" type="HBoxContainer" parent="UI/Root/SettingsOverlay/CenterPanel/Margin/VBox"]
+theme_override_constants/separation = 10
+
+[node name="Label" type="Label" parent="UI/Root/SettingsOverlay/CenterPanel/Margin/VBox/PortRow"]
+size_flags_horizontal = 3
+text = "默认监听端口"
+theme_override_font_sizes/font_size = 24
+
+[node name="PortMinusButton" type="Button" parent="UI/Root/SettingsOverlay/CenterPanel/Margin/VBox/PortRow"]
+custom_minimum_size = Vector2(44, 40)
+text = "−"
+theme_override_font_sizes/font_size = 24
+
+[node name="PortEdit" type="LineEdit" parent="UI/Root/SettingsOverlay/CenterPanel/Margin/VBox/PortRow"]
+custom_minimum_size = Vector2(116, 40)
+text = "24567"
+alignment = 1
+max_length = 5
+theme_override_font_sizes/font_size = 22
+
+[node name="PortPlusButton" type="Button" parent="UI/Root/SettingsOverlay/CenterPanel/Margin/VBox/PortRow"]
+custom_minimum_size = Vector2(44, 40)
+text = "+"
+theme_override_font_sizes/font_size = 24
+
 [node name="Hint" type="Label" parent="UI/Root/SettingsOverlay/CenterPanel/Margin/VBox"]
 text = "设置会自动保存，下次启动生效"
 horizontal_alignment = 1
@@ -379,10 +438,144 @@ size_flags_horizontal = 4
 mouse_filter = 2
 script = ExtResource("9_guide")
 
+[node name="MousePage" type="Control" parent="UI/Root/SettingsOverlay/CenterPanel/Margin/VBox"]
+visible = false
+custom_minimum_size = Vector2(1080, 460)
+size_flags_horizontal = 4
+mouse_filter = 2
+script = ExtResource("10_mkguide")
+
 [node name="Sep2" type="HSeparator" parent="UI/Root/SettingsOverlay/CenterPanel/Margin/VBox"]
 
 [node name="BackButton" type="Button" parent="UI/Root/SettingsOverlay/CenterPanel/Margin/VBox"]
 custom_minimum_size = Vector2(220, 56)
 size_flags_horizontal = 4
 text = "返回"
+theme_override_font_sizes/font_size = 24
+
+[node name="JoinOverlay" type="Control" parent="UI/Root"]
+visible = false
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="Dim" type="ColorRect" parent="UI/Root/JoinOverlay"]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(0.09, 0.09, 0.13, 0.68)
+mouse_filter = 2
+
+[node name="CenterPanel" type="PanelContainer" parent="UI/Root/JoinOverlay"]
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -400.0
+offset_top = -295.0
+offset_right = 400.0
+offset_bottom = 295.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_styles/panel = SubResource("CenterStyle")
+
+[node name="Margin" type="MarginContainer" parent="UI/Root/JoinOverlay/CenterPanel"]
+theme_override_constants/margin_left = 6
+theme_override_constants/margin_top = 6
+theme_override_constants/margin_right = 6
+theme_override_constants/margin_bottom = 6
+
+[node name="VBox" type="VBoxContainer" parent="UI/Root/JoinOverlay/CenterPanel/Margin"]
+theme_override_constants/separation = 12
+alignment = 1
+
+[node name="Title" type="Label" parent="UI/Root/JoinOverlay/CenterPanel/Margin/VBox"]
+text = "加入局域网游戏"
+horizontal_alignment = 1
+theme_override_font_sizes/font_size = 42
+theme_override_colors/font_color = Color(0.96, 0.98, 0.95, 1)
+theme_override_colors/font_outline_color = Color(0.20, 0.23, 0.28, 1)
+theme_override_constants/outline_size = 8
+
+[node name="Sep" type="HSeparator" parent="UI/Root/JoinOverlay/CenterPanel/Margin/VBox"]
+
+[node name="IpRow" type="HBoxContainer" parent="UI/Root/JoinOverlay/CenterPanel/Margin/VBox"]
+theme_override_constants/separation = 14
+
+[node name="Label" type="Label" parent="UI/Root/JoinOverlay/CenterPanel/Margin/VBox/IpRow"]
+custom_minimum_size = Vector2(120, 0)
+text = "主机 IP"
+theme_override_font_sizes/font_size = 24
+
+[node name="IpEdit" type="LineEdit" parent="UI/Root/JoinOverlay/CenterPanel/Margin/VBox/IpRow"]
+custom_minimum_size = Vector2(0, 44)
+size_flags_horizontal = 3
+placeholder_text = "例如 192.168.1.10"
+max_length = 60
+theme_override_font_sizes/font_size = 22
+
+[node name="PortRow" type="HBoxContainer" parent="UI/Root/JoinOverlay/CenterPanel/Margin/VBox"]
+theme_override_constants/separation = 14
+
+[node name="Label" type="Label" parent="UI/Root/JoinOverlay/CenterPanel/Margin/VBox/PortRow"]
+custom_minimum_size = Vector2(120, 0)
+text = "端口"
+theme_override_font_sizes/font_size = 24
+
+[node name="PortEdit" type="LineEdit" parent="UI/Root/JoinOverlay/CenterPanel/Margin/VBox/PortRow"]
+custom_minimum_size = Vector2(150, 44)
+text = "24567"
+max_length = 5
+theme_override_font_sizes/font_size = 22
+
+[node name="PortHint" type="Label" parent="UI/Root/JoinOverlay/CenterPanel/Margin/VBox/PortRow"]
+size_flags_horizontal = 3
+text = "（默认与主机设置里的监听端口一致）"
+theme_override_font_sizes/font_size = 15
+theme_override_colors/font_color = Color(0.74, 0.82, 0.78, 0.9)
+
+[node name="DeviceRow" type="HBoxContainer" parent="UI/Root/JoinOverlay/CenterPanel/Margin/VBox"]
+theme_override_constants/separation = 14
+
+[node name="Label" type="Label" parent="UI/Root/JoinOverlay/CenterPanel/Margin/VBox/DeviceRow"]
+custom_minimum_size = Vector2(120, 0)
+text = "我的设备"
+theme_override_font_sizes/font_size = 24
+
+[node name="DeviceButton" type="Button" parent="UI/Root/JoinOverlay/CenterPanel/Margin/VBox/DeviceRow"]
+custom_minimum_size = Vector2(300, 44)
+size_flags_horizontal = 3
+text = "键鼠（点击切换）"
+theme_override_font_sizes/font_size = 20
+
+[node name="Info" type="Label" parent="UI/Root/JoinOverlay/CenterPanel/Margin/VBox"]
+text = "加入后你会被分配一个联机 ID（加入后未准备，进入大厅后再确认准备）。断线时会自动用这个 ID 重连找回自己的席位。"
+autowrap_mode = 3
+theme_override_font_sizes/font_size = 15
+theme_override_colors/font_color = Color(0.74, 0.82, 0.78, 0.92)
+
+[node name="Status" type="Label" parent="UI/Root/JoinOverlay/CenterPanel/Margin/VBox"]
+custom_minimum_size = Vector2(0, 26)
+text = ""
+horizontal_alignment = 1
+autowrap_mode = 3
+theme_override_font_sizes/font_size = 16
+theme_override_colors/font_color = Color(1.0, 0.84, 0.52, 1)
+
+[node name="Buttons" type="HBoxContainer" parent="UI/Root/JoinOverlay/CenterPanel/Margin/VBox"]
+alignment = 1
+theme_override_constants/separation = 24
+
+[node name="JoinConfirmButton" type="Button" parent="UI/Root/JoinOverlay/CenterPanel/Margin/VBox/Buttons"]
+custom_minimum_size = Vector2(220, 54)
+text = "加入"
+theme_override_font_sizes/font_size = 24
+
+[node name="JoinCancelButton" type="Button" parent="UI/Root/JoinOverlay/CenterPanel/Margin/VBox/Buttons"]
+custom_minimum_size = Vector2(220, 54)
+text = "取消"
 theme_override_font_sizes/font_size = 24

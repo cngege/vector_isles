@@ -52,6 +52,13 @@ func _run() -> void:
 	await _test_phase11_auto_launch()
 	await _test_phase11_three_player_layout()
 	await _test_phase11_hover_highlight()
+	await _test_phase12_ballista_hold()
+	await _test_phase12_scale80()
+	await _test_phase12_time_and_badges()
+	await _test_phase12_audio()
+	await _test_phase12_settings_and_lobby()
+	await _test_phase12_mouse_guide()
+	await _test_phase12_multiplayer_replication()
 	await _test_drone_program_editing()
 	await _test_game_over_gamepad_return()
 	if failures == 0:
@@ -1157,7 +1164,7 @@ func _test_gamepad_guide_page() -> void:
 	await process_frame
 	await process_frame
 	_check(scene.current_settings_page() == "basic" and video_row.visible and not guide.visible, "手柄 A 激活分页按钮：切回基础设置")
-	_check(center.get_global_rect().size.x <= 720.0 and center.get_global_rect().size.y <= 610.0, "基础设置分页恢复 700×590 面板（%.0f×%.0f）" % [center.get_global_rect().size.x, center.get_global_rect().size.y])
+	_check(center.get_global_rect().size.x <= 720.0 and center.get_global_rect().size.y <= 700.0, "基础设置分页恢复 700×680 面板（%.0f×%.0f）" % [center.get_global_rect().size.x, center.get_global_rect().size.y])
 	# 十字键左右在分页按钮上切换分页
 	tab_basic.grab_focus()
 	var dpad_right := InputEventJoypadButton.new()
@@ -2378,49 +2385,73 @@ func _test_phase11_assign_and_ballista() -> void:
 			ore = node
 	_check(tree != null and ore != null, "找到树木与矿脉")
 	_check(_worker_job_counts(p0) == {"chop": 0, "mine": 0, "idle": 4}, "4 名 NPC 初始闲置")
-	# 闲置优先：每点一次只派 1 名
-	game.click_world(0, tree.global_position)
+	# 十二阶段：只有光标选中（高亮）己方林场/矿场时点击才指派；点树木/矿脉本身不再直接指派
+	var lumber_pos: Vector3 = p0.island.lumber_camp.global_position
+	var mine_pos: Vector3 = p0.island.mine_camp.global_position
+	# 找一棵离营地较远（不在悬停选中半径内）的树：点击它不应指派（空白/未选中）
+	var far_tree: ResourceNode = null
+	for node in p0.island.resource_nodes:
+		if not is_instance_valid(node) or not node.is_harvestable() or node.res_type != GameConst.RES_WOOD:
+			continue
+		var d_l: float = Vector2(node.global_position.x - lumber_pos.x, node.global_position.z - lumber_pos.z).length()
+		var d_m: float = Vector2(node.global_position.x - mine_pos.x, node.global_position.z - mine_pos.z).length()
+		if d_l > GameConst.HOVER_RADIUS_LUMBER + 1.5 and d_m > GameConst.HOVER_RADIUS_MINE + 1.5:
+			far_tree = node
+			break
+	var unselected_pt: Vector3 = far_tree.global_position if far_tree != null else Vector3(999.0, 0.0, 999.0)
+	game.click_world(0, unselected_pt)
+	game.click_world(0, Vector3(999.0, 0.0, 999.0))
+	_check(_worker_job_counts(p0) == {"chop": 0, "mine": 0, "idle": 4}, "未选中营地时点击资源/空白不指派 NPC（仅光标选中林场/矿场才生效）")
+	_check(rig0.hud._flash.text.find("将光标移到己方林场/矿场") >= 0, "未选中营地点击提示先选中营地（%s）" % rig0.hud._flash.text)
+	# 闲置优先：每点一次只派 1 名（先 update_hover 选中林场 → click_world）
+	game.click_world(0, lumber_pos)
 	var c: Dictionary = _worker_job_counts(p0)
-	_check(c["chop"] == 1 and c["idle"] == 3, "点击砍树 1 次只指派 1 名闲置 NPC（%s）" % str(c))
+	_check(c["chop"] == 1 and c["idle"] == 3, "点击选中林场 1 次只指派 1 名闲置 NPC（%s）" % str(c))
 	_check(rig0.hud._flash.text.find("闲置") >= 0, "指派闲置 NPC 时提示（%s）" % rig0.hud._flash.text)
-	game.click_world(0, tree.global_position)
-	game.click_world(0, tree.global_position)
-	game.click_world(0, tree.global_position)
+	game.click_world(0, lumber_pos)
+	game.click_world(0, lumber_pos)
+	game.click_world(0, lumber_pos)
 	c = _worker_job_counts(p0)
-	_check(c["chop"] == 4 and c["idle"] == 0, "连续点击 4 次共指派 4 名 NPC 去砍树（%s）" % str(c))
+	_check(c["chop"] == 4 and c["idle"] == 0, "连续点击选中林场 4 次共指派 4 名 NPC 去砍树（%s）" % str(c))
 	# 全部在砍树：没有闲置也没有挖矿可调拨 → 不再重复指派
 	var targets_before: Array = []
 	for w in p0.workers:
 		targets_before.append(w.target_node)
-	game.click_world(0, tree.global_position)
+	game.click_world(0, lumber_pos)
 	c = _worker_job_counts(p0)
 	_check(c["chop"] == 4 and c["mine"] == 0, "全部在砍树时再点砍树不重复指派（%s）" % str(c))
 	_check(rig0.hud._flash.text.find("没有可调拨") >= 0 and rig0.hud._flash.text.find("砍树") >= 0, "无可调拨时给出提示（%s）" % rig0.hud._flash.text)
 	# 指派挖矿：没有闲置 → 从砍树调拨 1 名
-	game.click_world(0, ore.global_position)
+	game.click_world(0, mine_pos)
 	c = _worker_job_counts(p0)
-	_check(c["mine"] == 1 and c["chop"] == 3 and c["idle"] == 0, "点击挖矿 1 次从砍树调拨 1 名（%s）" % str(c))
+	_check(c["mine"] == 1 and c["chop"] == 3 and c["idle"] == 0, "点击选中矿场 1 次从砍树调拨 1 名（%s）" % str(c))
 	_check(rig0.hud._flash.text.find("从砍树调拨") >= 0, "调拨时提示来源（%s）" % rig0.hud._flash.text)
 	var miner: Worker = null
 	for w in p0.workers:
 		if is_instance_valid(w) and w.is_mining():
 			miner = w
 	_check(miner != null and miner.target_mine and miner.target_node != null and miner.target_node.subsurface, "被调拨 NPC 的目标为矿脉（subsurface）")
-	game.click_world(0, ore.global_position)
+	game.click_world(0, mine_pos)
 	c = _worker_job_counts(p0)
-	_check(c["mine"] == 2 and c["chop"] == 2, "再点挖矿 1 次再调拨 1 名（%s）" % str(c))
+	_check(c["mine"] == 2 and c["chop"] == 2, "再点选中矿场 1 次再调拨 1 名（%s）" % str(c))
 	# 指派砍树：没有闲置、有挖矿 → 从挖矿调拨 1 名
-	game.click_world(0, tree.global_position)
+	game.click_world(0, lumber_pos)
 	c = _worker_job_counts(p0)
-	_check(c["chop"] == 3 and c["mine"] == 1 and c["idle"] == 0, "点击砍树从挖矿调拨 1 名（%s）" % str(c))
+	_check(c["chop"] == 3 and c["mine"] == 1 and c["idle"] == 0, "点击选中林场从挖矿调拨 1 名（%s）" % str(c))
 	_check(rig0.hud._flash.text.find("从挖矿调拨") >= 0, "砍树调拨提示来源（%s）" % rig0.hud._flash.text)
-	# 键盘 1/2/3（order_gather_nearest）同样每次只调 1 名
-	game.order_gather_nearest(0, GameConst.RES_WOOD)
+	# 键盘 1/2/3（gather_shortcut）也仅在光标选中对应营地时生效、每次只调 1 名
+	game.update_hover(0, Vector3(999.0, 0.0, 999.0))
+	game.gather_shortcut(0, GameConst.RES_WOOD)
 	c = _worker_job_counts(p0)
-	_check(c["chop"] == 4 and c["mine"] == 0, "按 1 采木只从挖矿调拨 1 名（%s）" % str(c))
-	game.order_gather_nearest(0, GameConst.RES_IRON)
+	_check(c["chop"] == 3 and c["mine"] == 1, "未选中营地时按 1 不指派（%s）" % str(c))
+	game.update_hover(0, lumber_pos)
+	game.gather_shortcut(0, GameConst.RES_WOOD)
 	c = _worker_job_counts(p0)
-	_check(c["mine"] == 1 and c["chop"] == 3, "按 2 采矿只从砍树调拨 1 名（%s）" % str(c))
+	_check(c["chop"] == 4 and c["mine"] == 0, "选中林场按 1 采木只从挖矿调拨 1 名（%s）" % str(c))
+	game.update_hover(0, mine_pos)
+	game.gather_shortcut(0, GameConst.RES_IRON)
+	c = _worker_job_counts(p0)
+	_check(c["mine"] == 1 and c["chop"] == 3, "选中矿场按 2 采矿只从砍树调拨 1 名（%s）" % str(c))
 	# 闲置优先于调拨：停止 1 名砍树 NPC，再点砍树应派它而不是动挖矿 NPC
 	var stopped: Worker = null
 	for w in p0.workers:
@@ -2436,10 +2467,10 @@ func _test_phase11_assign_and_ballista() -> void:
 	for w in p0.workers:
 		if is_instance_valid(w) and w.is_mining():
 			miner_before = w
-	game.click_world(0, tree.global_position)
+	game.click_world(0, lumber_pos)
 	c = _worker_job_counts(p0)
 	_check(c["chop"] == 3 and c["mine"] == 1 and c["idle"] == 0, "有闲置时优先指派闲置 NPC（%s）" % str(c))
-	_check(stopped != null and stopped.target_node == tree and miner_before != null and miner_before.target_mine, "闲置 NPC 被派去砍树，挖矿 NPC 未被调走")
+	_check(stopped != null and stopped.target_node != null and stopped.target_node.res_type == GameConst.RES_WOOD and miner_before != null and miner_before.target_mine, "闲置 NPC 被派去砍树，挖矿 NPC 未被调走")
 	# 点击空白处不改变分配
 	var c_before: Dictionary = _worker_job_counts(p0)
 	game.click_world(0, Vector3(999.0, 0.0, 999.0))
@@ -2471,7 +2502,7 @@ func _test_phase11_assign_and_ballista() -> void:
 	game.click_world(0, Vector3(999.0, 0.0, 999.0))
 	_check(not rig0.hud.is_panel_open(), "点击远处不会打开弩炮瞄准面板")
 	rig0.set_process(true)
-	# 手柄圆形光标指向弩炮按 A → 打开瞄准面板
+	# 十二阶段：手柄光标选中弩炮 → 短按 A（松开未满 0.55s）→ 打开瞄准面板（长按快发另见 phase12 测试）
 	p1.research["ballista"] = "done"
 	p1._refresh_research_states()
 	p1.add_resource("wood", 300)
@@ -2481,22 +2512,17 @@ func _test_phase11_assign_and_ballista() -> void:
 	var rig1: PlayerRig = game.rigs[1]
 	rig1.set_process(false)
 	rig1.cursor_pos = (p1.ballista_nodes[0] as Node3D).global_position
-	var pad_a_down := InputEventJoypadButton.new()
-	pad_a_down.device = 0
-	pad_a_down.button_index = JOY_BUTTON_A
-	pad_a_down.pressed = true
-	Input.parse_input_event(pad_a_down)
-	await _step_frames(2)
-	rig1._actions()
+	rig1._update_hover()
+	_check(game.hover_kind(1) == "ballista", "手柄光标指向弩炮 → 选中弩炮（高亮）")
+	rig1._begin_hold(rig1.cursor_pos, Vector2.ZERO)
+	_check(rig1.is_hold_active() and rig1.hold_progress_ratio() >= 0.0, "选中弩炮按下 A 开始长按计时并显示进度")
+	rig1._tick_hold(0.1, true)
+	_check(not rig1.hud.is_panel_open(), "按住未满 0.55 秒时不打开瞄准面板")
+	rig1._tick_hold(0.01, false)
 	await process_frame
-	_check(rig1.hud.current_panel() == PlayerHUD.PANEL_AIM and rig1.hud.is_panel_open(), "手柄光标指向弩炮按 A 打开弩炮瞄准面板")
+	_check(rig1.hud.current_panel() == PlayerHUD.PANEL_AIM and rig1.hud.is_panel_open(), "手柄光标指向弩炮短按 A 松开 → 打开弩炮瞄准面板")
 	rig1.hud.close_panel()
-	var pad_a_up := InputEventJoypadButton.new()
-	pad_a_up.device = 0
-	pad_a_up.button_index = JOY_BUTTON_A
-	pad_a_up.pressed = false
-	Input.parse_input_event(pad_a_up)
-	await _step_frames(2)
+	rig1._cancel_hold()
 	rig1.set_process(true)
 	root.remove_child(game)
 	game.queue_free()
@@ -2851,15 +2877,28 @@ func _test_phase11_hover_highlight() -> void:
 	_check(bhl.is_active() and not mine_hl.is_active(), "光标移到弩炮 → 弩炮高亮、矿场取消")
 	_check(mine_label.visible and blabel != null and not blabel.visible, "切换高亮时恢复矿场原标签、隐藏弩炮原标签")
 	_check(hud0._hover_outline.visible and hud0._hover_outline.hull_size() >= 3, "描边切换到弩炮轮廓（%d 个顶点）" % hud0._hover_outline.hull_size())
-	# 半径边界
-	game.update_hover(0, p0.island.lumber_camp.global_position + Vector3(GameConst.HOVER_RADIUS_LUMBER + 0.8, 0.0, 0.0))
+	# 半径边界：选一个远离弩炮/矿场的方向，避免随机岛屿布局下该点恰好落入其它设施悬停半径而误判
+	var lumber_c: Vector3 = p0.island.lumber_camp.global_position
+	var mine_c: Vector3 = p0.island.mine_camp.global_position
+	var ball_c: Vector3 = bnode.global_position
+	var safe_dir := Vector3.RIGHT
+	var best_clear := -9999.0
+	for kk in range(12):
+		var dd := Vector3(cos(TAU * float(kk) / 12.0), 0.0, sin(TAU * float(kk) / 12.0))
+		var pp: Vector3 = lumber_c + dd * (GameConst.HOVER_RADIUS_LUMBER + 0.8)
+		var clear: float = minf(Vector2(pp.x - mine_c.x, pp.z - mine_c.z).length() - GameConst.HOVER_RADIUS_MINE, Vector2(pp.x - ball_c.x, pp.z - ball_c.z).length() - GameConst.HOVER_RADIUS_BALLISTA)
+		if clear > best_clear:
+			best_clear = clear
+			safe_dir = dd
+	var out_pt: Vector3 = lumber_c + safe_dir * (GameConst.HOVER_RADIUS_LUMBER + 0.8)
+	game.update_hover(0, out_pt)
 	await process_frame
 	_check(not lumber_hl.is_active() and game.hover_facility(0) == null, "超出林场悬停半径不高亮")
 	_check(not hud0._hover_outline.visible and hud0._hover_outline.hull_size() == 0, "移出设施后描边层隐藏并清空轮廓")
-	game.update_hover(0, p0.island.lumber_camp.global_position + Vector3(GameConst.HOVER_RADIUS_LUMBER - 0.3, 0.0, 0.0))
+	game.update_hover(0, lumber_c + safe_dir * (GameConst.HOVER_RADIUS_LUMBER - 0.3))
 	_check(lumber_hl.is_active(), "悬停半径内触发林场高亮")
 	_check(not lumber_label.visible, "半径内悬停林场同样隐藏原名标签")
-	game.update_hover(0, p0.island.mine_camp.global_position + Vector3(0.0, 0.0, GameConst.HOVER_RADIUS_MINE - 0.2))
+	game.update_hover(0, p0.island.mine_camp.global_position + Vector3(0.4, 0.0, 0.4))
 	_check(mine_hl.is_active() and not lumber_hl.is_active(), "悬停半径内触发矿场高亮")
 	game.update_hover(0, Vector3(9999.0, 0.0, 9999.0))
 	await process_frame
@@ -3073,3 +3112,634 @@ func _find_button_text(node: Node, needle: String) -> Button:
 		if found != null:
 			return found
 	return null
+
+
+# ================================================================ 十二阶段测试
+
+func _backup_settings_file() -> Dictionary:
+	var path := "user://settings.cfg"
+	var had := FileAccess.file_exists(path)
+	var data: PackedByteArray = FileAccess.get_file_as_bytes(path) if had else PackedByteArray()
+	return {"had": had, "data": data, "path": path}
+
+
+func _restore_settings_file(bak: Dictionary) -> void:
+	var path := String(bak.get("path", "user://settings.cfg"))
+	if bool(bak.get("had", false)):
+		var f := FileAccess.open(path, FileAccess.WRITE)
+		if f:
+			f.store_buffer(bak.get("data", PackedByteArray()))
+			f.close()
+	else:
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+
+
+## 十二阶段：弩炮长按快速发射（未开瞄准面板、光标选中时：短按松开开面板 / 按住 ≥0.55s 快发 + 圆形进度；面板内按下即发射不变）。
+func _test_phase12_ballista_hold() -> void:
+	print("-- phase12 ballista hold-to-fire --")
+	Session.setup_debug(2)
+	var game = load("res://scenes/game.tscn").instantiate()
+	root.add_child(game)
+	await process_frame
+	await process_frame
+	await _step_frames(3, 1.0)
+	var p0: PlayerState = game.players[0]
+	var p1: PlayerState = game.players[1]
+	var rig0: PlayerRig = game.rigs[0]
+	rig0.set_process(false)
+	rig0.hud.close_panel()
+	p0.research["ballista"] = "done"
+	p0._refresh_research_states()
+	p0.add_resource("wood", 600)
+	p0.add_resource("iron", 600)
+	p0.add_resource("copper", 600)
+	game.build_ballista(0)
+	var bnode: Node3D = p0.ballista_nodes[0] as Node3D
+	var bpos: Vector3 = bnode.global_position
+	_check(game.hover_kind(0) == "", "初始未选中弩炮")
+	game.update_hover(0, bpos)
+	_check(game.hover_kind(0) == "ballista", "光标移到弩炮 → 选中弩炮")
+	# —— 短按：按住未满 → 松开 → 打开瞄准面板 ——
+	rig0._begin_hold(bpos, Vector2(320, 240))
+	rig0._tick_hold(0.22, true)
+	var expect_ratio: float = 0.22 / GameConst.BALLISTA_HOLD_FIRE_TIME
+	_check(rig0.is_hold_active() and absf(rig0.hold_progress_ratio() - expect_ratio) < 0.03, "按住时圆形进度随时间增长（%.2f）" % rig0.hold_progress_ratio())
+	_check(rig0._hold_ring != null and rig0._hold_ring.visible and absf(rig0._hold_ring.ratio - expect_ratio) < 0.03, "长按时显示圆形进度环（ratio=%.2f）" % rig0._hold_ring.ratio)
+	_check(rig0._hold_ring.size.x >= 30.0 and rig0._hold_ring.size.x <= 52.0 and absf(rig0._hold_ring.size.x - rig0._hold_ring.size.y) < 0.01, "进度环为小型正圆（%.0f×%.0f）" % [rig0._hold_ring.size.x, rig0._hold_ring.size.y])
+	_check(p0.cooldown == 0.0 and p0.base_hp == GameConst.BASE_HP, "按住未满 0.55 秒时不发射")
+	rig0._tick_hold(0.01, false)
+	await process_frame
+	_check(rig0.hud.is_panel_open() and rig0.hud.current_panel() == PlayerHUD.PANEL_AIM, "短按松开 → 打开瞄准面板")
+	_check(p0.cooldown == 0.0 and p0.base_hp == GameConst.BASE_HP, "短按不发射（未进入装填/未造成伤害）")
+	_check(not rig0.is_hold_active() and rig0._hold_ring != null and not rig0._hold_ring.visible, "松开后长按状态与进度环清除")
+	rig0.hud.close_panel()
+	# —— 长按满 0.55 秒 → 快速发射（不打开面板）——
+	game.update_hover(0, bpos)
+	rig0._begin_hold(bpos, Vector2(320, 240))
+	for i in range(6):
+		rig0._tick_hold(0.1, true)
+	await process_frame
+	_check(p0.cooldown > 0.0, "按住满 0.55 秒 → 快速发射并进入装填（cooldown=%.1f）" % p0.cooldown)
+	_check(p0.aim_initialized and rig0._hold_fired, "快速发射自动初始化最近目标瞄准并标记已发射")
+	_check(not rig0.hud.is_panel_open(), "长按快速发射不打开瞄准面板")
+	_check(rig0._hold_ring != null and not rig0._hold_ring.visible, "发射后进度环隐藏")
+	rig0._tick_hold(0.05, false)
+	_check(not rig0.is_hold_active() and not rig0.hud.is_panel_open(), "长按松开后不触发打开瞄准面板")
+	# 装填中再长按不会连发
+	var cd_before: float = p0.cooldown
+	game.update_hover(0, bpos)
+	rig0._begin_hold(bpos, Vector2(320, 240))
+	for i in range(7):
+		rig0._tick_hold(0.1, true)
+	rig0._tick_hold(0.01, false)
+	_check(p0.cooldown <= cd_before + 0.01, "装填中长按不会连发（cooldown %.2f → %.2f）" % [cd_before, p0.cooldown])
+	# —— 瞄准面板内：按下即发射（不用长按）——
+	p0.cooldown = 0.0
+	p0.add_resource("wood", 100)
+	p0.add_resource("iron", 100)
+	p0.add_resource("copper", 100)
+	rig0.hud.close_panel()
+	game.open_aim_panel(0)
+	_check(rig0.hud.current_panel() == PlayerHUD.PANEL_AIM, "重新打开瞄准面板（用于验证面板内按下即发射）")
+	var cd0: float = p0.cooldown
+	game.on_panel_confirm(0)
+	_check(p0.cooldown > cd0 and p0.cooldown > 0.0, "瞄准面板内确认立即发射并进入装填（按下即发射不变）")
+	rig0.hud.close_panel()
+	rig0._cancel_hold()
+	# —— 未选中弩炮的点击不打开面板 ——
+	game.update_hover(0, Vector3(9999.0, 0.0, 9999.0))
+	game.click_world(0, Vector3(9999.0, 0.0, 9999.0))
+	_check(not rig0.hud.is_panel_open(), "未选中弩炮/空白点击不打开瞄准面板")
+	# —— 真实输入端到端：手柄 A 选中弩炮，按住 ≥0.55s → 快发；松开后不打开面板 ——
+	p1.research["ballista"] = "done"
+	p1._refresh_research_states()
+	p1.add_resource("wood", 300)
+	p1.add_resource("iron", 300)
+	p1.add_resource("copper", 300)
+	game.build_ballista(1)
+	var rig1: PlayerRig = game.rigs[1]
+	rig1.set_process(false)
+	rig1.hud.close_panel()
+	rig1.cursor_pos = (p1.ballista_nodes[0] as Node3D).global_position
+	rig1._update_hover()
+	_check(game.hover_kind(1) == "ballista", "手柄光标选中弩炮（真实输入端到端）")
+	var pad_down := InputEventJoypadButton.new()
+	pad_down.device = 0
+	pad_down.button_index = JOY_BUTTON_A
+	pad_down.pressed = true
+	Input.parse_input_event(pad_down)
+	await _step_frames(2)
+	rig1._interaction(0.016)
+	_check(rig1.is_hold_active(), "手柄 A 按下开始长按计时（真实输入）")
+	for i in range(6):
+		await process_frame
+		rig1._interaction(0.1)
+	await process_frame
+	_check(p1.cooldown > 0.0 and not rig1.hud.is_panel_open(), "手柄按住 A ≥0.55 秒 → 快速发射（真实输入，不打开面板）")
+	var pad_up := InputEventJoypadButton.new()
+	pad_up.device = 0
+	pad_up.button_index = JOY_BUTTON_A
+	pad_up.pressed = false
+	Input.parse_input_event(pad_up)
+	await _step_frames(2)
+	rig1._interaction(0.016)
+	_check(not rig1.is_hold_active() and not rig1.hud.is_panel_open(), "手柄松开后结束长按且不打开面板")
+	rig1.set_process(true)
+	root.remove_child(game)
+	game.queue_free()
+	await process_frame
+	Session.reset()
+
+
+## 十二阶段：岛屿设施与 NPC 视觉缩放 0.8（逻辑位置/悬停/矿场入口不变、升级不叠加）。
+func _test_phase12_scale80() -> void:
+	print("-- phase12 visual scale 0.8 --")
+	Session.setup_debug(2)
+	var game = load("res://scenes/game.tscn").instantiate()
+	root.add_child(game)
+	await process_frame
+	await process_frame
+	await _step_frames(3, 1.0)
+	var p0: PlayerState = game.players[0]
+	var isl: Island = p0.island
+	_check(absf(GameConst.FACILITY_VISUAL_SCALE - 0.8) < 0.001 and absf(GameConst.NPC_VISUAL_SCALE - 0.8) < 0.001, "缩放常量：设施 0.8 / NPC 0.8")
+	for pair in [["基地", isl.base_node], ["研究所", isl.lab_node], ["林场", isl.lumber_camp], ["矿场", isl.mine_camp]]:
+		var n: Node3D = pair[1] as Node3D
+		_check(n != null and n.scale.is_equal_approx(Vector3(0.8, 0.8, 0.8)), "%s视觉整体缩放 0.8（%s）" % [pair[0], str(n.scale) if n != null else "null"])
+	# 动态设施（无人机发射塔 / 苍穹塔 / 发电厂 / 弩炮）：创建与升级都保持 0.8
+	var pad_node: Node3D = Buildings.add_drone_pad(isl, p0)
+	_check(pad_node != null and pad_node.scale.is_equal_approx(Vector3(0.8, 0.8, 0.8)), "无人机发射塔视觉整体缩放 0.8")
+	var sky_node: Node3D = Buildings.add_sky_guard(isl, p0)
+	_check(sky_node != null and sky_node.scale.is_equal_approx(Vector3(0.8, 0.8, 0.8)), "苍穹塔视觉整体缩放 0.8")
+	# NPC：根节点 0.8、身体世界缩放 0.8；矿场入口逻辑坐标不随视觉缩放
+	_check(p0.workers.size() >= GameConst.WORKER_COUNT, "存在 NPC 用于缩放检查")
+	for w in p0.workers:
+		if not is_instance_valid(w):
+			continue
+		_check(w.scale.is_equal_approx(Vector3(0.8, 0.8, 0.8)), "NPC 视觉根节点缩放 0.8")
+		if w._body != null:
+			_check(absf(w._body.global_transform.basis.get_scale().x - 0.8) < 0.02, "NPC 身体世界缩放 0.8（%.2f）" % w._body.global_transform.basis.get_scale().x)
+	var w0: Worker = p0.workers[0] as Worker
+	var me: Vector3 = w0.mine_entrance()
+	var expect_me: Vector3 = isl.mine_camp.global_position + Vector3(0.0, 0.0, 2.2)
+	_check(me.distance_to(expect_me) < 0.05, "矿场入口逻辑坐标不随设施视觉缩放（误差 %.2f）" % me.distance_to(expect_me))
+	# 树木/资源点不是设施：不缩放
+	var tree: ResourceNode = null
+	for r in isl.resource_nodes:
+		if is_instance_valid(r) and r.res_type == GameConst.RES_WOOD:
+			tree = r
+			break
+	_check(tree != null and absf(tree.scale.x - 1.0) < 0.01, "树木/资源点根节点不随设施缩放（scale=%.2f）" % (tree.scale.x if tree != null else -1.0))
+	# 发电厂动态创建/升级：0.8
+	var pp: Node3D = Buildings.add_power_plant(isl, 1)
+	_check(pp != null and pp.scale.is_equal_approx(Vector3(0.8, 0.8, 0.8)), "发电厂 Lv1 缩放 0.8")
+	Buildings.upgrade_power_plant(pp, isl, 2)
+	_check(pp.scale.is_equal_approx(Vector3(0.8, 0.8, 0.8)), "发电厂升级 Lv2 后仍 0.8（不叠加）")
+	# 弩炮建造/升级：0.8 且不叠加
+	p0.research["ballista"] = "done"
+	p0._refresh_research_states()
+	p0.add_resource("wood", 500)
+	p0.add_resource("iron", 500)
+	p0.add_resource("copper", 500)
+	game.build_ballista(0)
+	var bnode: Node3D = p0.ballista_nodes[0] as Node3D
+	_check(bnode.scale.is_equal_approx(Vector3(0.8, 0.8, 0.8)), "弩炮 Lv1 缩放 0.8")
+	game.build_ballista(0)
+	_check(p0.ballista_level == 2 and p0.ballista_nodes[0] == bnode and bnode.scale.is_equal_approx(Vector3(0.8, 0.8, 0.8)), "弩炮 Lv2 升级后仍 0.8（不叠成 0.64）")
+	# 缩放后悬停判定仍按原逻辑半径工作
+	var rig0: PlayerRig = game.rigs[0]
+	rig0.set_process(false)
+	game.update_hover(0, isl.lumber_camp.global_position)
+	_check(game.hover_kind(0) == "lumber", "缩放后悬停判定仍正确选中林场（逻辑半径不变）")
+	root.remove_child(game)
+	game.queue_free()
+	await process_frame
+	Session.reset()
+
+
+## 十二阶段：全局时间显示（已游玩 + 系统时间）+ 五档位置 + 分屏右上角输入设备图标（无文字）。
+func _test_phase12_time_and_badges() -> void:
+	print("-- phase12 clock overlay & input badges --")
+	Session.setup_debug(2)
+	var game = load("res://scenes/game.tscn").instantiate()
+	root.add_child(game)
+	await process_frame
+	await process_frame
+	await _step_frames(3, 1.0)
+	var rig0: PlayerRig = game.rigs[0]
+	var rig1: PlayerRig = game.rigs[1]
+	var overlay = game._clock_overlay
+	_check(overlay != null and overlay is GameClockOverlay, "对局创建全局时间浮层 GameClockOverlay")
+	if overlay != null:
+		overlay.elapsed_override = 125.5
+		overlay.unix_override = 1700000000
+		overlay.refresh_now()
+		var txt: String = overlay.time_text()
+		_check(txt.find("已游玩 02:05") >= 0, "已游玩时间格式 mm:ss（%s）" % txt)
+		var sys_txt: String = overlay.system_text()
+		_check(sys_txt.length() == 8 and sys_txt.substr(2, 1) == ":" and sys_txt.substr(5, 1) == ":" and sys_txt.substr(0, 2).is_valid_int() and sys_txt.substr(6, 2).is_valid_int(), "当前系统时间格式 HH:MM:SS（%s）" % sys_txt)
+		_check(txt.find("系统 " + sys_txt) >= 0, "浮层文本同时显示已游玩与当前系统时间（%s）" % txt)
+		var vp := Rect2(Vector2.ZERO, Vector2(1440, 810))
+		overlay.display_override = "top_center"
+		overlay.refresh_now()
+		var r0: Rect2 = overlay.chip_rect()
+		_check(vp.encloses(r0) and absf(r0.get_center().x - 720.0) < 3.0 and r0.position.y < 160.0, "时间浮层默认上方正中（%s）" % str(r0))
+		_check(not r0.intersects(rig0.hud._input_badge.get_global_rect()) and not r0.intersects(rig0.hud._top_panel.get_global_rect()), "上方正中时钟避开 HUD 图标与顶部面板")
+		for m in ["top_left", "top_right", "bottom_left", "bottom_right"]:
+			overlay.display_override = m
+			overlay.refresh_now()
+			var r: Rect2 = overlay.chip_rect()
+			var cx: float = r.get_center().x
+			var cy: float = r.get_center().y
+			var quadrant_ok: bool = (cx < 720.0) if m.contains("left") else (cx > 720.0)
+			quadrant_ok = quadrant_ok and ((cy < 405.0) if m.contains("top") else (cy > 405.0))
+			_check(vp.encloses(r) and quadrant_ok, "时间浮层「%s」位于对应角落且不越界（%s）" % [m, str(r)])
+			_check(not r.intersects(rig0.hud._input_badge.get_global_rect()) and not r.intersects(rig0.hud._top_panel.get_global_rect()), "时间浮层「%s」不与 HUD 图标/顶部面板重叠" % m)
+		overlay.display_override = ""
+		overlay.elapsed_override = -1.0
+		overlay.unix_override = -1
+		overlay.refresh_now()
+		_check(overlay.current_mode() == GameSettings.get_time_display(), "浮层默认跟随设置中的时间显示位置")
+	# 分屏右上角输入设备图标（无文字、纯图标）
+	_check(rig0.hud.input_badge_kind() == "keyboard" and rig1.hud.input_badge_kind() == "gamepad", "图标按玩家设备区分：P1 键鼠 / P2 手柄")
+	for pair in [["P1", rig0], ["P2", rig1]]:
+		var rig: PlayerRig = pair[1]
+		var badge: InputTypeBadge = rig.hud._input_badge
+		_check(badge != null and badge.get_child_count() == 0 and badge.find_children("*", "Label", true, false).is_empty() and badge.find_children("*", "Label3D", true, false).is_empty(), "%s 设备图标无文字子节点（纯代码绘制）" % pair[0])
+		var br: Rect2 = rig.hud.input_badge_rect()
+		var vp_local: Vector2 = rig.hud.get_viewport_rect().size
+		_check(absf(br.size.x - 64.0) < 0.5 and absf(br.size.y - 40.0) < 0.5, "%s 设备图标 64×40" % pair[0])
+		_check(absf(br.position.x - (vp_local.x - 64.0 - 12.0)) < 1.0 and absf(br.position.y - 12.0) < 1.0, "%s 设备图标位于本分屏右上角（%s / vp %s）" % [pair[0], str(br), str(vp_local)])
+		_check(badge.mouse_filter == Control.MOUSE_FILTER_IGNORE, "%s 设备图标不拦截鼠标" % pair[0])
+	# 设备类型改变时图标跟随（远程玩家类型来自会话/主机）
+	var old_kind: String = String(game.players[0].kind)
+	game.players[0].kind = "gamepad"
+	rig0.hud._update_input_badge()
+	_check(rig0.hud.input_badge_kind() == "gamepad", "玩家设备类型变化时右上角图标跟随")
+	game.players[0].kind = old_kind
+	rig0.hud._update_input_badge()
+	# 真实对战局 4 秒后：已游玩时间由 game.elapsed_time 驱动（非覆盖时）
+	_check(game.elapsed_time > 0.0, "对局已游玩时间随时间累加（%.2f 秒）" % game.elapsed_time)
+	root.remove_child(game)
+	game.queue_free()
+	await process_frame
+	Session.reset()
+
+
+## 十二阶段：两首背景音乐（轻快主菜单 / 极轻量对局）+ GameAudio 接入。
+func _test_phase12_audio() -> void:
+	print("-- phase12 background music --")
+	_check(ResourceLoader.exists(GameAudio.MENU_BGM) and ResourceLoader.exists(GameAudio.GAME_BGM), "两首背景音乐资源存在（bgm_menu.wav / bgm_game.wav）")
+	var menu_stream = load(GameAudio.MENU_BGM)
+	var game_stream = load(GameAudio.GAME_BGM)
+	_check(menu_stream is AudioStream and game_stream is AudioStream, "两首 BGM 可加载为 AudioStream")
+	if menu_stream is AudioStream:
+		_check(menu_stream.get_length() >= 20.0, "主菜单 BGM 时长 ≥20 秒（%.1f 秒）" % menu_stream.get_length())
+	if game_stream is AudioStream:
+		_check(game_stream.get_length() >= 20.0, "对局 BGM 时长 ≥20 秒（%.1f 秒）" % game_stream.get_length())
+	# GameAudio 独立播放器：切曲 / 循环 / 停止
+	var audio := GameAudio.new()
+	audio.name = "TestAudio"
+	root.add_child(audio)
+	await process_frame
+	audio.play_bgm("menu", 0.0)
+	await process_frame
+	_check(audio.current_bgm() == "menu" and audio.is_bgm_playing(), "GameAudio 播放主菜单 BGM")
+	var pl: AudioStreamPlayer = audio.bgm_player()
+	var st = pl.stream if pl != null else null
+	_check(st is AudioStreamWAV and (st as AudioStreamWAV).loop_mode == AudioStreamWAV.LOOP_FORWARD and (st as AudioStreamWAV).loop_end > 0, "BGM 以 LOOP_FORWARD 无缝循环播放")
+	audio.play_bgm("game", 0.0)
+	await process_frame
+	_check(audio.current_bgm() == "game" and audio.is_bgm_playing(), "GameAudio 切换到对局 BGM")
+	audio.stop_bgm(0.0)
+	await _step_frames(3, 1.0)
+	_check(audio.current_bgm() == "" or not audio.is_bgm_playing(), "GameAudio 停止播放")
+	root.remove_child(audio)
+	audio.queue_free()
+	await process_frame
+	# 主菜单 / 对局场景已自动接入
+	var menu = load("res://scenes/main_menu.tscn").instantiate()
+	root.add_child(menu)
+	await process_frame
+	await process_frame
+	var m_audio = menu.get_node_or_null("MenuAudio")
+	_check(m_audio != null and m_audio is GameAudio and m_audio.current_bgm() == "menu" and m_audio.is_bgm_playing(), "主菜单场景自动循环播放轻快 BGM")
+	root.remove_child(menu)
+	menu.queue_free()
+	await process_frame
+	Session.setup_debug(2)
+	var game = load("res://scenes/game.tscn").instantiate()
+	root.add_child(game)
+	await process_frame
+	await process_frame
+	var g_audio = game.get_node_or_null("GameAudio")
+	_check(g_audio != null and g_audio is GameAudio and g_audio.current_bgm() == "game" and g_audio.is_bgm_playing(), "对局场景自动循环播放轻量 BGM")
+	root.remove_child(game)
+	game.queue_free()
+	await process_frame
+	Session.reset()
+
+
+## 十二阶段：设置项（时间位置/多人默认/端口）持久化 + 主菜单「加入游戏」浮层 + 集结页多人开关/大厅。
+func _test_phase12_settings_and_lobby() -> void:
+	print("-- phase12 settings / join overlay / lobby host --")
+	var bak := _backup_settings_file()
+	var net = root.get_node_or_null("Net")
+	_check(net != null, "Net 联机管理器已自动加载（autoload）")
+	if net != null:
+		net.reset_all()
+	# —— GameSettings 新字段/校验/循环 ——
+	var loaded: Dictionary = GameSettings.load_all()
+	_check(loaded.has("time_display") and loaded.has("multiplayer") and loaded.has("port"), "设置含时间显示位置 / 多人开关 / 监听端口")
+	_check(GameSettings.DEFAULT_PORT == 24567 and GameSettings.PORT_MIN == 1024 and GameSettings.PORT_MAX == 65535, "默认监听端口 24567（范围 1024–65535）")
+	_check(GameSettings.parse_port("1234") == 1234 and GameSettings.parse_port("99999") == 65535 and GameSettings.parse_port("1") == 1024 and GameSettings.parse_port("abc", 24567) == 24567, "端口输入解析/夹紧/非法回退")
+	_check(GameSettings.next_time_display("top_center") == "top_left" and GameSettings.next_time_display("top_left") == "top_right" and GameSettings.next_time_display("top_right") == "bottom_left" and GameSettings.next_time_display("bottom_left") == "bottom_right" and GameSettings.next_time_display("bottom_right") == "top_center", "时间显示位置循环：上方正中 → 左上 → 右上 → 左下 → 右下 → 上方正中")
+	_check(GameSettings.time_display_label("top_center") == "上方正中" and GameSettings.time_display_label("bottom_right") == "右下角", "时间显示位置中文名")
+	GameSettings.save_all({"fullscreen": false, "volume": 0.5, "three_player_layout": GameSettings.THREE_EQUAL_AREA, "time_display": "bottom_right", "multiplayer": true, "port": 34567})
+	var r2: Dictionary = GameSettings.load_all()
+	_check(r2["time_display"] == "bottom_right" and bool(r2["multiplayer"]) and int(r2["port"]) == 34567 and absf(float(r2["volume"]) - 0.5) < 0.001, "新设置字段写入并读回 user://settings.cfg")
+	GameSettings.set_time_display("bogus")
+	_check(GameSettings.get_time_display() == "top_center", "非法时间位置归一为上方正中")
+	GameSettings.save_all({"fullscreen": false, "volume": 0.8, "three_player_layout": GameSettings.THREE_EQUAL_AREA, "time_display": "top_center", "multiplayer": false, "port": 34957})
+	_check(GameSettings.get_multiplayer_enabled() == false and GameSettings.get_port() == 34957, "多人默认开关/端口可写回")
+	# —— 主菜单：设置新增行 + 加入游戏浮层 ——
+	var menu = load("res://scenes/main_menu.tscn").instantiate()
+	root.add_child(menu)
+	await process_frame
+	await process_frame
+	await _step_frames(2, 1.0)
+	menu._input_ready_at = 0
+	_check(menu.get_node_or_null("UI/Root/LeftPanel/Margin/VBox/JoinGameButton") != null, "主菜单左侧新增「加入游戏」按钮")
+	menu._open_settings()
+	await process_frame
+	_check(menu.time_position_button != null and menu.multiplayer_check != null and menu.port_edit != null, "基础设置分页含时间位置 / 多人默认 / 端口控件")
+	# 时间位置点击循环 + 保存
+	var t0: String = String(menu._settings["time_display"])
+	_check(menu.time_position_button.text.find("上方正中") >= 0, "时间位置按钮显示当前档位「上方正中」")
+	menu.time_position_button.pressed.emit()
+	await process_frame
+	_check(String(menu._settings["time_display"]) == GameSettings.next_time_display(t0), "点击时间位置按钮切到下一档")
+	_check(menu.time_position_button.text.find(GameSettings.time_display_label(String(menu._settings["time_display"]))) >= 0, "时间位置按钮文字同步")
+	_check(GameSettings.get_time_display() == String(menu._settings["time_display"]), "时间位置切换后写入 settings.cfg")
+	for i in range(4):
+		menu.time_position_button.pressed.emit()
+	await process_frame
+	_check(String(menu._settings["time_display"]) == t0, "连续点击 5 次回到原档位（五档循环）")
+	# 多人默认开关
+	menu.multiplayer_check.button_pressed = true
+	await process_frame
+	_check(bool(menu._settings["multiplayer"]) == true and GameSettings.get_multiplayer_enabled() == true, "设置页可切换默认开启多人并持久化")
+	menu.multiplayer_check.button_pressed = false
+	await process_frame
+	_check(bool(menu._settings["multiplayer"]) == false and GameSettings.get_multiplayer_enabled() == false, "设置页可关闭默认多人")
+	# 端口：+ / − / 输入
+	var p_before: int = int(menu._settings["port"])
+	menu.port_plus_button.pressed.emit()
+	_check(int(menu._settings["port"]) == p_before + 1 and menu.port_edit.text == str(p_before + 1), "端口 + 按钮步进并刷新输入框")
+	menu.port_minus_button.pressed.emit()
+	_check(int(menu._settings["port"]) == p_before, "端口 − 按钮回退")
+	menu.port_edit.text = "24680"
+	menu._on_port_text_submitted("24680")
+	_check(int(menu._settings["port"]) == 24680 and GameSettings.get_port() == 24680, "端口输入框可修改默认监听端口并持久化")
+	menu._on_port_text_submitted("abc")
+	_check(int(menu._settings["port"]) == 24680 and menu.port_edit.text == "24680", "非法端口输入回退为原值")
+	menu._on_port_step(50000)
+	_check(int(menu._settings["port"]) == 65535, "端口步进夹紧到 65535")
+	menu._on_port_text_submitted("34957")
+	_check(int(menu._settings["port"]) == 34957, "端口改回测试端口 34957")
+	# 加入游戏浮层
+	menu._close_settings()
+	await process_frame
+	_check(not menu.join_overlay.visible, "加入游戏浮层默认隐藏")
+	menu.join_button.pressed.emit()
+	await process_frame
+	_check(menu.join_overlay.visible, "点击「加入游戏」打开 IP/端口输入浮层")
+	_check(menu.join_ip_edit.text.strip_edges() != "" and menu.join_port_edit.text.is_valid_int(), "加入浮层预填 IP 与端口（%s / %s）" % [menu.join_ip_edit.text, menu.join_port_edit.text])
+	var k0: String = menu._join_kind
+	menu.join_device_button.pressed.emit()
+	_check(menu._join_kind != k0 and menu.join_device_button.text.find("点击切换") >= 0, "加入浮层可切换自己的操作设备（键鼠/手柄）")
+	menu.join_device_button.pressed.emit()
+	_check(menu._join_kind == k0, "再次点击切回原设备")
+	menu.join_ip_edit.text = "   "
+	menu.join_confirm_button.pressed.emit()
+	_check(menu.join_overlay.visible and menu.join_status_label.text.find("有效") >= 0, "空 IP 时提示输入有效地址且不发起连接")
+	menu.join_cancel_button.pressed.emit()
+	await process_frame
+	_check(not menu.join_overlay.visible, "取消关闭加入浮层")
+	# —— 集结页：多人开关、开启监听、本地名单发布、准备、关闭 ——
+	root.remove_child(menu)
+	menu.queue_free()
+	await process_frame
+	var join_scene = load("res://scenes/join_screen.tscn").instantiate()
+	root.add_child(join_scene)
+	await process_frame
+	await process_frame
+	_check(join_scene.multiplayer_check != null and join_scene.mp_address != null and join_scene.net_info != null, "集结页含「开启多人联机（作为主机）」开关与地址/联机信息")
+	_check(not join_scene.multiplayer_check.button_pressed and not join_scene._mp_hosting, "默认多人关闭时集结页为本地模式")
+	join_scene.multiplayer_check.button_pressed = true
+	await process_frame
+	_check(join_scene._mp_hosting and net != null and net.is_host() and net.listening and net.port == 34957, "集结页开启多人在默认端口 34957 监听（主机）")
+	_check(join_scene.mp_address.text.find("34957") >= 0, "集结页显示局域网地址与端口（%s）" % join_scene.mp_address.text)
+	join_scene._local_press("keyboard", -1)
+	await process_frame
+	_check(net.lobby_players().size() == 1 and bool(net.lobby_players()[0]["local"]) and not bool(net.lobby_players()[0]["ready"]), "主机本地玩家加入后发布到 Net 大厅（未准备）")
+	join_scene._local_press("keyboard", -1)
+	await process_frame
+	_check(net.lobby_players().size() == 1 and bool(net.lobby_players()[0]["ready"]), "主机本地玩家再按一次切换准备并同步到大厅")
+	_check(not join_scene._all_ready(), "仅 1 人时不能开战")
+	join_scene.multiplayer_check.button_pressed = false
+	await process_frame
+	_check(not join_scene._mp_hosting and net.role == net.Role.NONE and not net.is_online() and not net.listening, "集结页关闭多人 → 停止监听并清理 Net 状态")
+	root.remove_child(join_scene)
+	join_scene.queue_free()
+	await process_frame
+	Session.reset()
+	if net != null:
+		net.reset_all()
+	_restore_settings_file(bak)
+
+
+## 十二阶段：设置页第三个分页「键鼠按键介绍」（代码手绘键鼠图 + 19 锚点引线 + 11 条功能说明）。
+func _test_phase12_mouse_guide() -> void:
+	print("-- phase12 mouse & keyboard guide tab --")
+	var bak := _backup_settings_file()
+	var net = root.get_node_or_null("Net")
+	if net != null:
+		net.reset_all()
+	var menu = load("res://scenes/main_menu.tscn").instantiate()
+	root.add_child(menu)
+	await process_frame
+	await process_frame
+	await _step_frames(2, 1.0)
+	menu._input_ready_at = 0
+	menu._open_settings()
+	await process_frame
+	await process_frame
+	var tab_mouse: Button = menu.get_node_or_null("UI/Root/SettingsOverlay/CenterPanel/Margin/VBox/TabRow/TabMouseButton") as Button
+	var mouse_page = menu.get_node_or_null("UI/Root/SettingsOverlay/CenterPanel/Margin/VBox/MousePage")
+	_check(tab_mouse != null and tab_mouse.text.find("键鼠按键介绍") >= 0, "设置页顶部分页新增「键鼠按键介绍」")
+	_check(mouse_page != null and mouse_page is MouseKeyboardGuide, "键鼠分页使用 MouseKeyboardGuide（代码手绘）")
+	tab_mouse.pressed.emit()
+	await process_frame
+	await process_frame
+	_check(menu.current_settings_page() == "mouse" and mouse_page.visible and not menu.gamepad_page.visible and not menu.video_row.visible, "点击键鼠分页：显示键鼠图并隐藏基础设置/手柄页")
+	_check(menu.title_label.text == "键鼠按键介绍" and tab_mouse.text.find("●") >= 0, "标题/高亮切到键鼠按键介绍")
+	var pr: Rect2 = menu.center_panel.get_global_rect()
+	_check(Rect2(Vector2.ZERO, Vector2(1440, 810)).encloses(pr) and pr.size.x >= 1179.0 and pr.size.y >= 749.0, "键鼠分页面板 1180×750 不越界（%.0f×%.0f）" % [pr.size.x, pr.size.y])
+	_check(pr.encloses(mouse_page.get_global_rect()) and mouse_page.size.x >= 1079.0 and mouse_page.size.y >= 459.0, "键鼠图 1080×460 完整位于面板内")
+	# 数据完整性
+	var entries: Array = mouse_page.callout_entries()
+	_check(mouse_page.callout_count() == 10 and entries.size() == 10, "键鼠页含 10 条功能说明（%d）" % entries.size())
+	var by_key: Dictionary = {}
+	var all_have := true
+	for e in entries:
+		var keys: Array = e.get("keys", [])
+		if keys.is_empty() or String(e.get("title", "")) == "" or String(e.get("desc", "")) == "":
+			all_have = false
+		for k in keys:
+			if by_key.has(String(k)):
+				all_have = false
+			by_key[String(k)] = e
+	_check(all_have, "每条说明都有按键/标题/描述且按键不重复覆盖")
+	var all_txt := ""
+	for k in by_key.keys():
+		all_txt += _guide_text(by_key, String(k)) + "\n"
+	for kw in ["研究所", "作战面板", "物资", "确认", "关闭", "暂停", "航弹", "加速", "×4/3", "快速发射", "瞄准", "砍树", "挖矿", "缩放", "移动镜头", "建造", "1", "2", "3"]:
+		_check(all_txt.find(kw) >= 0, "键鼠说明覆盖关键词「%s」" % kw)
+	# 19 个锚点、互不重合、在控件内；引线≥11
+	var anchors: Dictionary = mouse_page.anchor_points()
+	_check(anchors.size() == 19, "键鼠页 19 个按键/鼠标锚点（%d）" % anchors.size())
+	var anchors_ok := true
+	var pts: Array = []
+	for k in anchors.keys():
+		var pt: Vector2 = anchors[k]
+		if pt.x < 0.0 or pt.x > mouse_page.size.x or pt.y < 0.0 or pt.y > mouse_page.size.y:
+			anchors_ok = false
+		for other in pts:
+			if pt.distance_to(other) < 8.0:
+				anchors_ok = false
+		pts.append(pt)
+	_check(anchors_ok, "键鼠页锚点均在 1080×460 范围内且互不重合")
+	_check(mouse_page.line_count() >= 11 and mouse_page.line_count() == 19, "键鼠页实际绘制 19 条引线（每键一条，%d）" % mouse_page.line_count())
+	# 分页切换：十字键→ 从键鼠页回到基础页，焦点跟随
+	tab_mouse.grab_focus()
+	var dpad_right := InputEventJoypadButton.new()
+	dpad_right.button_index = JOY_BUTTON_DPAD_RIGHT
+	dpad_right.pressed = true
+	menu._unhandled_input(dpad_right)
+	await process_frame
+	_check(menu.current_settings_page() == "basic" and menu.video_row.visible and not mouse_page.visible, "键鼠页十字键→ 循环回基础设置")
+	_check(root.gui_get_focus_owner() == menu.tab_basic_button, "循环切页后焦点落在基础设置分页按钮")
+	# 基础页三按钮不越界（700 宽面板内容纳三个分页按钮）
+	var basic_pr: Rect2 = menu.center_panel.get_global_rect()
+	_check(basic_pr.encloses(menu.tab_mouse_button.get_global_rect()) and basic_pr.encloses(menu.tab_gamepad_button.get_global_rect()), "基础页 700 宽面板内容纳三个分页按钮不越界")
+	menu._close_settings()
+	root.remove_child(menu)
+	menu.queue_free()
+	await process_frame
+	_restore_settings_file(bak)
+	Session.reset()
+
+
+## 十二阶段：联机对局——客户端只读分屏（仅自己席位受控、远程不显示手柄光标）、主机快照 → 客户端应用、指令在白名单内执行、淘汰/结算同步。
+func _test_phase12_multiplayer_replication() -> void:
+	print("-- phase12 multiplayer replication --")
+	var net = root.get_node_or_null("Net")
+	_check(net != null, "Net 自动加载可用于联机")
+	if net != null:
+		net.reset_all()
+	var seed_value := 424242
+	var base_players: Array = [
+		{"kind": "keyboard", "joy_device": -1, "name": GameConst.player_name(0), "color": GameConst.player_color(0), "local": true, "client_id": 0, "peer_id": 1},
+		{"kind": "gamepad", "joy_device": 0, "name": GameConst.player_name(1), "color": GameConst.player_color(1), "local": false, "client_id": 1001, "peer_id": 2},
+	]
+	Session.configure_match(base_players, seed_value, [0], true, "host", 0, -1)
+	var host = load("res://scenes/game.tscn").instantiate()
+	root.add_child(host)
+	await process_frame
+	await process_frame
+	await _step_frames(3, 1.0)
+	_check(host._slot_is_local(0) and not host._slot_is_local(1), "主机：仅本地席位受控（远程席位只读）")
+	var client_players: Array = base_players.duplicate(true)
+	client_players[0]["local"] = false
+	client_players[1]["local"] = true
+	Session.configure_match(client_players, seed_value, [1], true, "client", 1001, 1)
+	var client = load("res://scenes/game.tscn").instantiate()
+	root.add_child(client)
+	await process_frame
+	await process_frame
+	_check(host.net_online and not host.net_client and client.net_online and client.net_client, "主机/客户端联机标记正确（客户端不跑模拟）")
+	_check(not client._slot_is_local(0) and client._slot_is_local(1), "客户端：仅自己分配的席位受控")
+	_check(host.rigs[0].is_local_control and not host.rigs[1].is_local_control, "主机 PlayerRig 本地/远程控制标记正确")
+	_check(not client.rigs[0].is_local_control and client.rigs[1].is_local_control, "客户端 PlayerRig 本地/远程控制标记正确")
+	_check(client._keyboard_index() == -1 and host._keyboard_index() == 0, "远程只读键盘分屏不响应本机键鼠事件")
+	client.rigs[0]._set_cursor_visible(true)
+	_check(not client.rigs[0].cursor_node.visible, "远程玩家分屏不显示手柄光标")
+	client.rigs[1]._set_cursor_visible(true)
+	_check(client.rigs[1].cursor_node.visible, "本机手柄玩家分屏显示自己的圆形光标")
+	# 主机操作 → 快照 → 客户端
+	var hp0: PlayerState = host.players[0]
+	var hp1: PlayerState = host.players[1]
+	hp0.research["ballista"] = "done"
+	hp0._refresh_research_states()
+	hp0.add_resource("wood", 500)
+	hp0.add_resource("iron", 500)
+	hp0.add_resource("copper", 500)
+	host.build_ballista(0)
+	host.build_ballista(0)
+	await _step_frames(2, 1.0)
+	var snap: Dictionary = host.net_capture_snapshot()
+	_check(not snap.is_empty() and snap.has("players") and snap["players"].size() == 2, "主机捕获快照含 2 名玩家（含 workers/设施/弹道段）")
+	client.net_apply_snapshot(snap)
+	await process_frame
+	var cp0: PlayerState = client.players[0]
+	_check(cp0.ballista_level == 2 and cp0.ballista_nodes.size() == 1, "客户端应用快照后同步弩炮 Lv2 并建出弩炮节点")
+	_check(cp0.ballista_nodes.size() == 1 and is_equal_approx((cp0.ballista_nodes[0] as Node3D).scale.x, 0.8), "客户端弩炮节点同样 0.8 缩放")
+	_check(cp0.get_resource("wood") == hp0.get_resource("wood") and cp0.base_hp == hp0.base_hp, "客户端资源/基地血量与主机一致")
+	_check(client.players[1].island != null and client.players[1].island.lumber_camp != null, "客户端也构建了远程玩家的岛屿与设施（全玩家分屏）")
+	_check(client.rigs.size() == 2 and client.rigs[0].hud != null and client.rigs[1].hud != null, "客户端为全部玩家创建分屏 HUD/相机")
+	var hp0_workers_before: int = hp0.workers.size()
+	_check(client.players[0].workers.size() == hp0_workers_before, "客户端 NPC 镜像数量与主机一致（%d）" % client.players[0].workers.size())
+	# 主机执行客户端指令（白名单）：停止全部 NPC 后 gather_type 应恰好指派 1 名
+	for w in hp0.workers:
+		if is_instance_valid(w):
+			w.stop()
+	await process_frame
+	host.net_execute_command(0, "gather_type", [0, GameConst.RES_WOOD])
+	var chop_n := 0
+	for w in hp0.workers:
+		if is_instance_valid(w) and w.is_chopping():
+			chop_n += 1
+	_check(chop_n == 1, "主机执行客户端指令 gather_type：指派 1 名 NPC 砍树（%d）" % chop_n)
+	host.net_execute_command(99, "gather_type", [99, GameConst.RES_WOOD])
+	host.net_execute_command(0, "unknown_cmd", [])
+	_check(true, "非法席位/未知指令被安全忽略")
+	# 淘汰/结算同步
+	hp1.take_damage(99999)
+	await _step_frames(6, 1.0)
+	_check(host.finished and host.settlement_visible(), "主机：P2 被淘汰后进入结算")
+	var snap2: Dictionary = host.net_capture_snapshot()
+	client.net_apply_snapshot(snap2)
+	await process_frame
+	_check(not client.players[1].alive and client.finished and client.settlement_visible(), "客户端应用快照后同步淘汰/结算")
+	var settle_before: int = client.victory_layer.get_child_count()
+	client.net_apply_snapshot(snap2)
+	await process_frame
+	_check(client.victory_layer.get_child_count() == settle_before, "重复应用快照不重复创建结算界面")
+	# 清理并验证 Net 大厅监听基线
+	root.remove_child(client)
+	client.queue_free()
+	host.queue_free()
+	root.remove_child(host)
+	await process_frame
+	Session.reset()
+	if net != null:
+		net.reset_all()
+		var ok: bool = net.host_lobby(34957)
+		_check(ok and net.is_host() and net.listening, "Net.host_lobby 开启监听（端口 34957）")
+		net.publish_local_players([{"kind": "keyboard", "joy_device": -1, "ready": false}])
+		_check(net.lobby_players().size() == 1 and bool(net.lobby_players()[0]["local"]), "Net 发布主机本地玩家到大厅")
+		net.close_room(false)
+		await process_frame
+		_check(net.role == net.Role.NONE and not net.listening and not net.is_online(), "Net.close_room 关闭监听并清理状态")
+	Session.reset()

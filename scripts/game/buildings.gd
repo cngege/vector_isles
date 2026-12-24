@@ -20,6 +20,17 @@ const C_DOME_MID := Color("#8FBFCB")     # 圆顶纸中
 const C_DOME_DEEP := Color("#6E9BA8")    # 圆顶纸深
 
 
+# ---------------------------------------------------------------- 十二阶段：设施视觉缩放
+
+## 十二阶段：把设施根节点视觉整体缩放设为 0.8（幂等赋值，不乘算——升级重建 children 后仍为 0.8，不会叠成 0.64）。
+## 只改 scale：设施 position / 占位 / 点击与悬停判定半径保持原值；子网格、标签、纸片投影与 Highlight（光环/提示）随根节点一起缩放。
+## 每个 add_* / _build_* 入口都会调用：覆盖初始固定设施，以及弩炮/发电厂/无人机发射塔/苍穹塔的动态创建与升级重建。
+static func apply_facility_scale(node: Node3D) -> void:
+	if node == null or not is_instance_valid(node):
+		return
+	node.scale = Vector3.ONE * GameConst.FACILITY_VISUAL_SCALE
+
+
 static func add_base(island: Island, state: PlayerState) -> Node3D:
 	var base := Node3D.new()
 	base.name = "Base"
@@ -94,6 +105,7 @@ static func add_base(island: Island, state: PlayerState) -> Node3D:
 	MeshKit.label3d(base, "基地", Vector3(0, 10.3, 0), color, 64)
 	island.add_child(base)
 	Visibility.apply_layers(base, island.layer_mask)
+	apply_facility_scale(base)
 	return base
 
 
@@ -146,6 +158,7 @@ static func add_lumber_camp(island: Island, pos: Vector3) -> Node3D:
 	_attach_highlight(camp, GameConst.HOVER_PROMPT_LUMBER, 6.55, GameConst.HOVER_RING_RADIUS_LUMBER)
 	island.add_child(camp)
 	Visibility.apply_layers(camp, island.layer_mask)
+	apply_facility_scale(camp)
 	return camp
 
 
@@ -206,6 +219,7 @@ static func add_mine_camp(island: Island, pos: Vector3) -> Node3D:
 	_attach_highlight(camp, GameConst.HOVER_PROMPT_MINE, 5.85, GameConst.HOVER_RING_RADIUS_MINE)
 	island.add_child(camp)
 	Visibility.apply_layers(camp, island.layer_mask)
+	apply_facility_scale(camp)
 	return camp
 
 
@@ -276,6 +290,7 @@ static func add_research_lab(island: Island, state: PlayerState) -> Node3D:
 	MeshKit.label3d(lab, "研究所", Vector3(0, 8.4, 0), Color(0.55, 0.85, 1.0), 64)
 	island.add_child(lab)
 	Visibility.apply_layers(lab, island.layer_mask)
+	apply_facility_scale(lab)
 	state.lab_node = lab
 	island.lab_node = lab
 	return lab
@@ -362,6 +377,7 @@ static func add_drone_pad(island: Island, state: PlayerState) -> Node3D:
 	MeshKit.label3d(pad, "无人机生产线", Vector3(0, 6.3, 0), color, 56)
 	island.add_child(pad)
 	Visibility.apply_layers(pad, island.layer_mask)
+	apply_facility_scale(pad)
 	state.drone_pad_node = pad
 	island.drone_pad_node = pad
 	return pad
@@ -414,6 +430,7 @@ static func add_sky_guard(island: Island, state: PlayerState) -> Node3D:
 	MeshKit.label3d(tower, "苍穹", Vector3(0, 7.4, 0), Color(1.0, 0.55, 0.45), 56)
 	island.add_child(tower)
 	Visibility.apply_layers(tower, island.layer_mask)
+	apply_facility_scale(tower)
 	state.sky_guard_node = tower
 	island.sky_guard_node = tower
 	return tower
@@ -442,6 +459,9 @@ static func upgrade_ballista(ballista: Node3D, island: Island, level: int) -> vo
 
 
 static func _build_ballista(ballista: Node3D, island: Island, level: int) -> void:
+	# 十二阶段：首次建造（add_ballista）与 Lv2 升级重建（upgrade_ballista）都经过这里。
+	# 幂等赋值根节点 scale：升级只 free 旧 children，根节点保持 0.8，不会叠成 0.64；TiltFrame/Highlight/标签一并继承。
+	apply_facility_scale(ballista)
 	var color: Color = island.owner_state.color if island.owner_state else Color.WHITE
 	var wood := Color("#B27B4E")
 	var wood_dark := Color("#7C5436")
@@ -563,6 +583,8 @@ static func upgrade_power_plant(node: Node3D, island: Island, level: int) -> voi
 
 
 static func _build_power_plant(parent: Node3D, island: Island, level: int) -> void:
+	# 十二阶段：首次建造与 Lv1→L2→L3 升级（重建 children）都经过这里；幂等赋值根节点 scale，避免叠加缩放。
+	apply_facility_scale(parent)
 	var color: Color = island.owner_state.color if island.owner_state else Color.WHITE
 	var ink := MeshKit.PAPER_INK
 	_add_paper_shadow(parent, 4.9)

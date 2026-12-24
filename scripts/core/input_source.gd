@@ -161,6 +161,11 @@ func nav_hold_vector() -> Vector2i:
 	return Vector2i(side, vert)
 
 
+## 十二阶段：持续按住状态（供弩炮长按快速发射计时；与 just() 的边沿检测区分）。
+func is_down(action: String) -> bool:
+	return _action_down(action)
+
+
 func just(action: String) -> bool:
 	var down := _action_down(action)
 	var prev := bool(_prev.get(action, false))

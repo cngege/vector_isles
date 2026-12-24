@@ -131,6 +131,26 @@ theme_override_colors/font_color = Color(0.62, 0.86, 0.75, 1)
 theme_override_colors/font_outline_color = Color(0.20, 0.23, 0.28, 1)
 theme_override_constants/outline_size = 4
 
+[node name="MpRow" type="HBoxContainer" parent="UI/Root/VBox"]
+alignment = 1
+theme_override_constants/separation = 14
+
+[node name="MultiplayerCheck" type="CheckButton" parent="UI/Root/VBox/MpRow"]
+text = "开启多人联机（作为主机）"
+theme_override_font_sizes/font_size = 20
+
+[node name="MpAddress" type="Label" parent="UI/Root/VBox/MpRow"]
+text = ""
+theme_override_font_sizes/font_size = 18
+theme_override_colors/font_color = Color(0.62, 0.86, 0.75, 1)
+
+[node name="NetInfo" type="Label" parent="UI/Root/VBox"]
+custom_minimum_size = Vector2(0, 26)
+text = ""
+horizontal_alignment = 1
+theme_override_font_sizes/font_size = 18
+theme_override_colors/font_color = Color(1.0, 0.84, 0.52, 1)
+
 [node name="Spacer" type="Control" parent="UI/Root/VBox"]
 custom_minimum_size = Vector2(0, 14)
 
